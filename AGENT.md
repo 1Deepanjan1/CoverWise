@@ -1,0 +1,89 @@
+# AGENT.md — Primary context for AI coding agents
+
+Read this file, `ARCHITECTURE.md`, and (for any frontend task) **`.claude/frontend/skills.md`** before changing anything. `HARNESS.md` explains how to run and validate. Track progress in `TASKS.md`.
+
+## 1. Project overview & business objectives
+CoverWise is a fictional insurance marketplace (inspired by aggregator sites, no copied branding). Customers browse health/life/motor/travel plans from multiple fictional providers, compare, get quotes, buy with a **simulated** payment, and submit/track claims. Admins manage plans and review claims. Goal: a working, secure, beginner-friendly end-to-end MVP.
+
+## 2. Technology stack & approved dependencies
+| Area | Approved |
+|---|---|
+| Backend | Python 3.12, fastapi, uvicorn[standard], sqlalchemy 2, pydantic[email] v2, psycopg[binary] (PostgreSQL), pwdlib[argon2], PyJWT, httpx, python-dotenv |
+| Backend tests/quality | pytest, ruff |
+| Frontend | react, react-dom, react-router-dom, vite, @vitejs/plugin-react |
+| Frontend tests/quality | vitest, @testing-library/react, @testing-library/jest-dom, @testing-library/user-event, jsdom, eslint (+ react-hooks / react-refresh plugins) |
+| Runtime | Native: Uvicorn + SQLite (one DB per service). Containers: Docker Compose + PostgreSQL 16 |
+
+**Do not add any other dependency** without explicit user approval. No UI kits, state libraries, ORMs, or HTTP clients beyond the list.
+
+## 3. Requirements
+Functional requirements F1–F11 and non-functional requirements are defined in `ARCHITECTURE.md §2` and are the acceptance criteria for this project.
+
+## 4. Architecture reference & boundaries
+- 8 services + gateway, ports 8001–8008 and 8000 (see `ARCHITECTURE.md §4`).
+- **Each service owns its database.** Never import another service's models or open its DB. Native: `data/<service>.db`; containers: `coverwise_<service>` PostgreSQL DB with its own user.
+- Cross-service data only via REST (`/internal/*` with `X-Internal-Token`, or public endpoints).
+- Frontend talks **only** to the gateway (`VITE_API_URL`, default `http://localhost:8000/api`).
+- Shared code lives only in `services/common/coverwise_common` (infrastructure only — no business logic).
+
+## 5. Coding standards & naming
+- Python: PEP 8 via Ruff (`ruff.toml`), type hints, `snake_case` functions/vars, `PascalCase` classes, modules small and focused.
+- Each service: `app/main.py` (app factory call), `models.py` (SQLAlchemy), `schemas.py` (Pydantic), `routes.py` (endpoints), `clients.py` (outbound calls), `seed.py`, `logic.py` when business rules are non-trivial.
+- Table names plural snake_case; enum-like statuses UPPER_SNAKE strings; money as `float` rounded to 2 dp (MVP), currency INR.
+- JS: ES modules, functional React components, `PascalCase.jsx` components, `camelCase` functions, ESLint clean.
+- Comments explain *why*, not *what*. Keep code beginner-friendly; avoid clever abstractions.
+
+## 6. Folder structure
+See `ARCHITECTURE.md §14`. Do not create top-level folders beyond it.
+
+## 7. API development guidelines
+- Routes are prefixed with the resource (`/auth`, `/customers`, `/catalog`, `/quotes`, `/policies`, `/payments`, `/claims`, `/notifications`); internal routes under `/internal`.
+- Use Pydantic request models with `extra="forbid"` and explicit constraints; response models for every endpoint.
+- Errors only through `HTTPException`/`ApiError` from the shared lib → uniform envelope `{"error": {code, message, request_id}}`.
+- Status codes: 201 create, 200 read/update/idempotent replay, 401/403/404/409/422 as in `ARCHITECTURE.md §12`.
+- Every service exposes `GET /health` and Swagger at `/docs`.
+- Keep the gateway route map and `ARCHITECTURE.md §7` in sync with any endpoint change.
+
+## 8. Database guidelines
+- SQLAlchemy ORM only; no raw SQL strings with user input.
+- Schema via `Base.metadata.create_all` at startup; seed idempotently (only if empty).
+- DB URL from `<SERVICE>_DATABASE_URL` env; default `sqlite:///<repo>/data/<service>.db`.
+- Code must work on both SQLite and PostgreSQL (no dialect-specific SQL; partial indexes declared with both `sqlite_where` and `postgresql_where`).
+- Store logical foreign IDs across services, never cross-DB foreign keys.
+
+## 9. Security guardrails (mandatory)
+- Never hardcode passwords, API keys, secrets or DB credentials; use env vars; keep `.env.example` updated; never commit `.env`.
+- Hash passwords with Argon2id (pwdlib). JWT must have `exp`.
+- Enforce RBAC (`customer`, `admin`) and **ownership** on every customer resource (return 404 for others' resources).
+- Validate and sanitize all inputs; ORM only; restricted CORS at the gateway.
+- Never log or return passwords, tokens, card numbers, CVV, or stack traces.
+- Payments are simulated with test cards; store only last 4 digits.
+- Prevent duplicate payments (Idempotency-Key + one SUCCESS per policy) and duplicate policies (UNIQUE quote_id).
+- Fictional data only.
+- Do not modify files outside this workspace, do not touch the host's PostgreSQL installation, do not run destructive commands, do not push to any remote, do not deploy to cloud — without explicit user approval.
+
+## 10. Testing strategy
+- **Unit (per service):** `services/<svc>/tests`, pytest + TestClient with a temp SQLite DB; outbound clients monkeypatched.
+- **Contract:** `tests/contract` checks each live service's `/openapi.json` exposes the documented paths.
+- **Integration / authz:** `tests/integration` against the live gateway (401/403/404 rules, CORS, internal path blocking).
+- **E2E:** `tests/e2e` full customer journey + admin review via the gateway.
+- **Frontend:** Vitest + Testing Library for components and the API client.
+- Run with `scripts/test.ps1` (unit + frontend) and `scripts/e2e.ps1` (live suites).
+
+## 11. Acceptance criteria
+`ARCHITECTURE.md §2.1` table (F1–F11). The E2E journey Register → Login → Browse → Compare → Quote → Purchase → Pay → Claim → Track → Admin review must pass.
+
+## 12. Development workflow
+Plan → Implement → Execute → Test → Observe (logs in `logs/`) → Fix → Validate. For each feature: write acceptance criteria, implement, run relevant tests, inspect logs, fix, rerun, then mark it in `TASKS.md`.
+
+## 13. Definition of done
+- Code follows boundaries & standards; Ruff and ESLint pass.
+- Unit tests for the change pass; live suites pass when the change affects flows.
+- Docs (`ARCHITECTURE.md`, `README.md`, `HARNESS.md`) updated if contracts or commands changed.
+- `TASKS.md` updated. No failing test bypassed, no security check weakened, results reported truthfully.
+
+## 14. Restrictions on changes
+- Change only files needed for the task; no drive-by refactors or reformatting of unrelated files.
+- No new dependencies, frameworks, or services without approval.
+- Never delete data files, `.env`, or user files without approval.
+- Never mark a test as skipped/xfail to make a run green.

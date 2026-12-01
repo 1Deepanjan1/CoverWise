@@ -1,0 +1,315 @@
+# CoverWise — Architecture
+
+CoverWise is a fictional, Policybazaar-inspired insurance marketplace built as a learning/demo MVP. All brands, providers, plans, customers and payments are **fictional and simulated**.
+
+---
+
+## 1. Objectives and scope
+
+**Objective:** let a customer discover, compare, quote, buy and claim against insurance plans from multiple (fictional) providers, while an administrator manages the catalog and reviews claims — implemented as 8 independently deployable FastAPI microservices behind an API Gateway, with a React frontend.
+
+**In scope (MVP):** registration/login (JWT), profile, categories (health, life, motor, travel), multi-provider plans, side-by-side comparison, premium quotes, purchase with simulated payment, policy activation/renewal/cancellation, claim submission and tracking, in-app notifications, admin dashboard (plans CRUD, claims review, overview).
+
+**Out of scope:** real payment gateways, real insurer integrations, email/SMS, document uploads, refresh tokens, multi-tenant admin, cloud deployment.
+
+## 2. Requirements
+
+### 2.1 Functional requirements & acceptance criteria
+
+| # | Feature | Acceptance criteria (MVP) |
+|---|---|---|
+| F1 | Registration & login | Register with email + strong password (≥8 chars, letter + digit) + name → 201; duplicate email → 409; login returns JWT with `exp`; wrong credentials → 401 with generic message. |
+| F2 | Profile management | Customer can read/update own profile (phone, DOB, gender, address, city, state, pincode); can't read others; admin can list customers. |
+| F3 | Browse categories | 4 categories returned publicly with description and plan counts. |
+| F4 | View plans | Plans filterable by category/provider/premium range and sortable; plan detail shows provider, premium, sum insured, coverage, benefits, exclusions, features. |
+| F5 | Compare plans | 2–3 plans compared side-by-side; response highlights lowest premium, highest cover, best claim settlement ratio. |
+| F6 | Quotes | Logged-in customer submits risk inputs (age, sum insured, term, category-specific fields) → quote with premium breakdown, tax and 7-day validity; only owner can view. |
+| F7 | Purchase & manage policies | Policy created from a valid, unused, owned quote in `PENDING_PAYMENT`; same quote can't create two policies; list/detail of own policies; cancel pending; renew active/expired. |
+| F8 | Simulated payment | Pay with test card; amount comes from the policy (server side); `Idempotency-Key` replay returns the original payment; a policy can have only one successful payment; declined test card recorded as `FAILED`; success activates policy; activation failure is recoverable without re-charging. |
+| F9 | Claims | Claim only on own `ACTIVE` policy, amount ≤ sum insured, incident date within policy term and not in future; status timeline visible to customer. |
+| F10 | Notifications | Generated for registration, policy creation, payment success/failure, policy activation, every claim status change; list, unread count, mark read. |
+| F11 | Admin dashboard | Admin-only: create/update/deactivate plans, view all policies/payments/claims, move claims `SUBMITTED → UNDER_REVIEW → APPROVED/REJECTED` with remarks. |
+
+### 2.2 Non-functional requirements
+- **Security:** Argon2id password hashing, JWT (HS256) with expiry, RBAC (`customer`, `admin`), ownership checks, input validation, ORM-only DB access, restricted CORS, no secrets in code/logs/errors.
+- **Reliability:** idempotent payments & policy creation; health checks on every service; downstream failures mapped to 502/503 without leaking internals.
+- **Maintainability:** identical layout in each service, small shared library, Ruff + ESLint, beginner-friendly code.
+- **Observability:** JSON structured logs with `request_id` propagated by the gateway (`X-Request-ID`).
+- **Performance (local):** p95 < 500 ms for catalog reads on a laptop; HTTP timeouts 5 s for service-to-service calls.
+- **Portability:** runs natively on Windows (PowerShell) with SQLite; same code runs on PostgreSQL via Docker Compose.
+- **Usability/Accessibility:** responsive (≥360 px), keyboard-navigable, labelled forms, WCAG AA contrast.
+
+## 3. High-level architecture
+
+```mermaid
+flowchart LR
+    U[Browser<br/>React + Vite :5173] -->|REST /api/*<br/>Bearer JWT| G[API Gateway :8000<br/>CORS · JWT check · routing · request-id]
+    G --> A[auth-service :8001]
+    G --> C[customer-service :8002]
+    G --> K[catalog-service :8003]
+    G --> Q[quote-service :8004]
+    G --> P[policy-service :8005]
+    G --> PY[payment-service :8006]
+    G --> CL[claims-service :8007]
+    G --> N[notification-service :8008]
+
+    A -.internal.-> C
+    A -.internal.-> N
+    Q -.-> K
+    P -.internal.-> Q
+    P -.internal.-> N
+    PY -.internal.-> P
+    PY -.internal.-> N
+    CL -.internal.-> P
+    CL -.internal.-> N
+
+    A --- DA[(auth DB)]
+    C --- DC[(customer DB)]
+    K --- DK[(catalog DB)]
+    Q --- DQ[(quote DB)]
+    P --- DP[(policy DB)]
+    PY --- DPY[(payment DB)]
+    CL --- DCL[(claims DB)]
+    N --- DN[(notification DB)]
+```
+
+Solid arrows = public traffic through the gateway. Dotted = synchronous service-to-service REST (`/internal/*`, protected by `X-Internal-Token`, never exposed by the gateway).
+
+## 4. Microservice responsibilities and boundaries
+
+| Service | Port | Owns | Responsibilities | Does NOT |
+|---|---|---|---|---|
+| api-gateway | 8000 | — (stateless) | Single entry point, CORS, JWT pre-validation, path routing `/api/<svc>/…`, blocks `/internal`, request-id, aggregated health | Contain business logic or DB |
+| auth-service | 8001 | users | Register, login, JWT issue, `/auth/me`, roles, seed admin/demo users | Store profile details |
+| customer-service | 8002 | customers | Profile CRUD for own record, admin listing | Authenticate users |
+| catalog-service | 8003 | providers, categories, plans | Public catalog reads, admin plan CRUD, seed data | Price per customer |
+| quote-service | 8004 | quotes | Premium engine, quote lifecycle, plan comparison | Create policies |
+| policy-service | 8005 | policies | Purchase from quote, activation, renewal, cancellation | Take payments |
+| payment-service | 8006 | payments | Simulated card payments, idempotency, history, activation retry | Change policy data directly |
+| claims-service | 8007 | claims, claim_events | Claim submission, tracking, admin review | Pay claims out |
+| notification-service | 8008 | notifications | Store/list/mark-read notifications | Send email/SMS |
+
+## 5. Technology stack and justification
+
+| Layer | Choice | Why |
+|---|---|---|
+| Frontend | React 18, Vite, React Router, plain CSS (design tokens) | Required; fast dev server; no CSS framework lock-in |
+| Backend | Python 3.12, FastAPI, Uvicorn | Required; async-capable, automatic OpenAPI/Swagger |
+| ORM / validation | SQLAlchemy 2, Pydantic v2 | Parameterized queries (no SQL injection), DB-agnostic (SQLite ↔ PostgreSQL) |
+| Database | **Native run: SQLite, one file per service** (`data/<service>.db`). **Containers: PostgreSQL 16** with one database + one restricted user per service | Host has no virtualization and no PG admin credentials; SQLite keeps per-service data ownership with zero setup |
+| Auth | PyJWT (HS256), pwdlib Argon2id | Modern, maintained, memory-hard hashing |
+| Service calls | httpx (sync, 5 s timeout) | Simple REST |
+| Containers | Docker, Docker Compose (kept for future) | Required deliverable; not runnable on this host |
+| Tests | Pytest (+ FastAPI TestClient), Vitest + Testing Library | Required |
+| Quality | Ruff, ESLint | Required |
+| Docs | Swagger UI at `/docs`, OpenAPI at `/openapi.json` per service | Built into FastAPI |
+
+### Deployment note — native execution
+Docker Desktop cannot start on the development host ("Virtualization support not detected") and no PostgreSQL admin credentials are available. Therefore local execution uses **Uvicorn processes + eight separate SQLite databases**. Each database file is opened only by its owning service, which preserves the database-per-service rule. Switching to PostgreSQL only requires setting `<SERVICE>_DATABASE_URL` (done automatically by `docker-compose.yml`).
+
+## 6. Database schema and ownership
+
+All tables have `id INTEGER PK` and `created_at TIMESTAMP`. Cross-service references (e.g. `user_id`, `plan_id`, `policy_id`) are **logical IDs only — no cross-database foreign keys**. Denormalized snapshots (e.g. `plan_name`) are stored so a service can render data without calling others.
+
+| DB (native file / PG database) | Table | Key columns |
+|---|---|---|
+| auth (`data/auth.db` / `coverwise_auth`) | users | email UNIQUE, password_hash, full_name, role (`customer`/`admin`), is_active |
+| customer (`customer.db` / `coverwise_customer`) | customers | user_id UNIQUE, full_name, email, phone, date_of_birth, gender, address, city, state, pincode, updated_at |
+| catalog (`catalog.db` / `coverwise_catalog`) | providers | name UNIQUE, slug, rating, claim_settlement_ratio, founded_year, description |
+| | categories | slug UNIQUE, name, description, icon |
+| | plans | provider_id FK, category_id FK, name, slug UNIQUE, base_premium, sum_insured, term_years, coverage_summary, benefits JSON, exclusions JSON, features JSON, min_age, max_age, is_popular, is_active |
+| quote (`quote.db` / `coverwise_quote`) | quotes | quote_number UNIQUE, user_id, plan_id, plan/provider/category snapshot, inputs JSON, sum_insured, term_years, annual_premium, tax_amount, total_premium, breakdown JSON, status (`ACTIVE`/`USED`), valid_until |
+| policy (`policy.db` / `coverwise_policy`) | policies | policy_number UNIQUE, user_id, quote_id UNIQUE (nullable for renewals), plan snapshot, insured_name, nominee_name, sum_insured, premium_amount, term_years, status (`PENDING_PAYMENT`/`ACTIVE`/`CANCELLED`/`EXPIRED`), start_date, end_date, renewal_of, activated_at |
+| payment (`payment.db` / `coverwise_payment`) | payments | transaction_ref UNIQUE, idempotency_key UNIQUE, user_id, policy_id, amount, currency, status (`SUCCESS`/`FAILED`), activation_status (`PENDING_ACTIVATION`/`ACTIVATED`/`NOT_APPLICABLE`), card_last4, card_brand, failure_reason; **partial UNIQUE (policy_id) WHERE status='SUCCESS'** |
+| claims (`claims.db` / `coverwise_claims`) | claims | claim_number UNIQUE, user_id, policy_id, policy snapshot, claim_type, incident_date, amount_claimed, amount_approved, description, status, admin_remarks, updated_at |
+| | claim_events | claim_id FK, status, note, actor_role |
+| notification (`notification.db` / `coverwise_notification`) | notifications | user_id, type, title, message, reference, is_read |
+
+Schema is created by SQLAlchemy `create_all()` at startup (MVP — no migrations). Seed data (fictional) is inserted idempotently at startup when tables are empty.
+
+## 7. API contracts and endpoints
+
+Public base URL: `http://localhost:8000/api`. The gateway maps `/api/<prefix>/…` → `<service>/<prefix>/…`. Auth column: **P** public, **C** customer (any logged-in user), **A** admin, **I** internal (`X-Internal-Token`, not routed by gateway).
+
+**Error envelope (all services):** `{"error": {"code": "NOT_FOUND", "message": "Policy not found", "request_id": "…", "details": [...]?}}`
+
+| Service | Method & path | Auth | Purpose |
+|---|---|---|---|
+| auth | POST `/auth/register` | P | `{email, password, full_name, phone?}` → 201 user |
+| | POST `/auth/login` | P | `{email, password}` → `{access_token, token_type, expires_in, user}` |
+| | GET `/auth/me` | C | Current user |
+| | GET `/auth/users` | A | List users |
+| customer | GET/PUT `/customers/me` | C | Own profile (auto-created if missing) |
+| | GET `/customers` | A | List profiles |
+| | POST `/internal/customers` | I | Create profile at registration |
+| catalog | GET `/catalog/categories` | P | Categories + plan counts |
+| | GET `/catalog/providers` | P | Providers |
+| | GET `/catalog/plans?category=&provider=&min_premium=&max_premium=&sort=` | P | Active plans (`sort`: `premium_asc`,`premium_desc`,`cover_desc`,`rating`) |
+| | GET `/catalog/plans/{id}` | P | Plan detail |
+| | GET `/catalog/admin/plans` | A | All plans incl. inactive |
+| | POST `/catalog/plans`, PUT `/catalog/plans/{id}`, DELETE `/catalog/plans/{id}` (soft) | A | Plan management |
+| quote | GET `/quotes/compare?plan_ids=1,2,3` | P | Comparison matrix + highlights |
+| | POST `/quotes` | C | `{plan_id, age, sum_insured?, term_years?, smoker?, members?, vehicle_age?, trip_days?}` → quote; `breakdown[]` items are `{label, value, kind: "amount"\|"factor"}` |
+| | GET `/quotes`, GET `/quotes/{id}` | C | Own quotes |
+| | GET `/internal/quotes/{id}`, POST `/internal/quotes/{id}/mark-used` | I | Used by policy-service |
+| policy | POST `/policies` | C | `{quote_id, insured_name, nominee_name?}` → `PENDING_PAYMENT` policy (returns existing one for a repeated quote) |
+| | GET `/policies`, GET `/policies/{id}` | C | Own policies |
+| | POST `/policies/{id}/cancel` | C | Cancel pending policy |
+| | POST `/policies/{id}/renew` | C | New pending renewal term |
+| | GET `/policies/admin/all` | A | All policies |
+| | GET `/internal/policies/{id}`, POST `/internal/policies/{id}/activate` | I | Used by payment/claims (activation is idempotent) |
+| payment | POST `/payments` (header `Idempotency-Key`) | C | `{policy_id, card_number, card_expiry, card_cvv, card_holder}` |
+| | GET `/payments`, GET `/payments/{id}` | C | Own payments |
+| | POST `/payments/{id}/retry-activation` | C/A | Re-attempt activation for a successful payment |
+| | GET `/payments/admin/all` | A | All payments |
+| claims | POST `/claims` | C | `{policy_id, claim_type, incident_date, amount_claimed, description}` |
+| | GET `/claims`, GET `/claims/{id}` | C | Own claims (+ events timeline) |
+| | GET `/claims/admin/all?status=` | A | Review queue |
+| | POST `/claims/{id}/review` | A | `{action: start_review|approve|reject, amount_approved?, remarks}` |
+| notification | GET `/notifications`, GET `/notifications/unread-count` | C | Own notifications |
+| | POST `/notifications/{id}/read`, POST `/notifications/read-all` | C | Mark read |
+| | POST `/internal/notifications` | I | Create notification |
+| all | GET `/health` | P | `{status, service, database}` |
+| gateway | GET `/health`, GET `/health/services` | P | Gateway + aggregated health |
+
+Full request/response schemas: Swagger UI at `http://localhost:800X/docs`.
+
+## 8. Service-to-service communication
+- Synchronous REST via one pooled `httpx.Client` per process (5 s timeout); base URLs from env (`AUTH_SERVICE_URL`, …), defaulting to `http://127.0.0.1:800X` natively (not `localhost`, which on Windows tries IPv6 first and adds ~2 s per hop) and to Docker service names in Compose.
+- Internal endpoints live under `/internal/*` and require header `X-Internal-Token: $INTERNAL_SERVICE_TOKEN` (constant-time compare). The gateway returns 404 for any `/internal` path.
+- Notifications are **best-effort**: a failed notification call is logged and never fails the business operation.
+- Calls that are required for correctness (quote lookup, policy lookup/activation) map failures to `502 UPSTREAM_ERROR` / `503 SERVICE_UNAVAILABLE`.
+
+## 9. Authentication & authorization flow
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant G as Gateway
+    participant A as auth-service
+    participant S as Any service
+    B->>G: POST /api/auth/login {email,password}
+    G->>A: POST /auth/login
+    A->>A: verify Argon2id hash
+    A-->>B: {access_token (exp 60m, sub, role, email)}
+    B->>G: GET /api/policies (Authorization: Bearer)
+    G->>G: verify signature + exp (401 if invalid)
+    G->>S: forward with Authorization + X-Request-ID
+    S->>S: re-verify JWT, check role & ownership
+    S-->>B: 200 / 403 / 404
+```
+- JWT claims: `sub` (user id), `email`, `role`, `iat`, `exp`. Secret `JWT_SECRET` from env; expiry `JWT_EXPIRE_MINUTES` (default 60).
+- Ownership: customer resources filtered by `user_id = token.sub`; another user's resource returns **404** (no existence leak). Admin-only routes return **403** for customers.
+
+## 10. Workflows
+
+### 10.1 Policy purchase
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant Q as quote
+    participant P as policy
+    participant Pay as payment
+    participant N as notification
+    B->>Q: POST /quotes {plan_id, age, ...}
+    Q->>Q: premium engine (catalog plan data)
+    Q-->>B: quote (ACTIVE, valid 7 days)
+    B->>P: POST /policies {quote_id, insured_name}
+    P->>Q: GET /internal/quotes/{id} (owner? ACTIVE? not expired?)
+    P->>P: insert PENDING_PAYMENT (UNIQUE quote_id)
+    P->>Q: POST /internal/quotes/{id}/mark-used
+    P-)N: "Policy created – payment pending"
+    B->>Pay: POST /payments (Idempotency-Key)
+    Pay->>Pay: key seen? → return original payment
+    Pay->>P: GET /internal/policies/{id} (owner, status, amount)
+    Pay->>Pay: existing SUCCESS for policy? → 409 / retry activation
+    Pay->>Pay: simulate card → insert SUCCESS + PENDING_ACTIVATION
+    Pay->>P: POST /internal/policies/{id}/activate (idempotent)
+    alt activation ok
+        Pay->>Pay: activation_status = ACTIVATED
+    else policy-service down
+        Pay-->>B: 201 status SUCCESS, activation PENDING_ACTIVATION (retry later, no re-charge)
+    end
+    Pay-)N: "Payment received"; P-)N: "Policy activated"
+```
+
+**Payment idempotency (two levels):**
+1. **Request level:** `Idempotency-Key` header is mandatory and stored with a UNIQUE constraint. A replay by the same user for the same policy returns the original payment (HTTP 200). Reuse of a key for a different user/policy → 409.
+2. **Policy level:** partial UNIQUE index — at most one `SUCCESS` payment per `policy_id`. A second payment for a paid policy → 409 `ALREADY_PAID` (or, if activation is still pending, activation is retried and the existing payment returned).
+3. **Safe activation failure:** money is never "taken" twice. If activation fails after a successful charge, the payment stays `SUCCESS / PENDING_ACTIVATION`; `POST /payments/{id}/retry-activation` (or simply re-submitting) re-attempts activation; activation itself is idempotent in policy-service.
+
+### 10.2 Claim submission & review
+```mermaid
+stateDiagram-v2
+    [*] --> SUBMITTED: customer POST /claims (active, owned policy)
+    SUBMITTED --> UNDER_REVIEW: admin start_review
+    SUBMITTED --> REJECTED: admin reject
+    UNDER_REVIEW --> APPROVED: admin approve (amount_approved ≤ claimed)
+    UNDER_REVIEW --> REJECTED: admin reject (remarks required)
+    APPROVED --> [*]
+    REJECTED --> [*]
+```
+Every transition appends a `claim_events` row (timeline) and sends a notification to the customer.
+
+## 11. Security architecture
+- **Secrets:** only via environment (`.env`, git-ignored); `.env.example` has placeholders; `scripts/setup.ps1` generates random local secrets.
+- **Passwords:** Argon2id (pwdlib); never logged or returned.
+- **Tokens:** HS256 JWT with expiry; verified at gateway and in each service.
+- **RBAC & ownership:** `require_admin` dependency; customer queries always scoped by `user_id`.
+- **Input validation:** Pydantic schemas with types, lengths, ranges, regexes, `extra="forbid"` on write models; HTML/control characters stripped from free text.
+- **SQL injection:** SQLAlchemy ORM only, no string-built SQL.
+- **CORS:** gateway allows only origins in `CORS_ORIGINS` (default `http://localhost:5173`); services don't enable CORS.
+- **Internal APIs:** `X-Internal-Token`, blocked at gateway.
+- **Payments:** simulated; only published test card numbers accepted; full card number and CVV are never stored or logged (only last 4 + brand).
+- **Logs/errors:** structured logs exclude bodies, passwords, tokens; 500 responses are generic with a `request_id` for correlation.
+- **Data:** fictional data only.
+
+## 12. Error-handling strategy
+| Situation | HTTP | code |
+|---|---|---|
+| Validation failure | 422 | `VALIDATION_ERROR` (field + message, no echoed values) |
+| Missing/invalid/expired token | 401 | `UNAUTHORIZED` |
+| Role not allowed | 403 | `FORBIDDEN` |
+| Resource missing or not owned | 404 | `NOT_FOUND` |
+| Duplicate / conflicting state | 409 | `CONFLICT`, `ALREADY_PAID`, `EMAIL_TAKEN`, `INVALID_STATE` |
+| Business rule violation | 400 | `BAD_REQUEST`, `PAYMENT_DECLINED` (402 for declined card) |
+| Downstream error / down | 502 / 503 | `UPSTREAM_ERROR` / `SERVICE_UNAVAILABLE` |
+| Unhandled | 500 | `INTERNAL_ERROR` (generic message) |
+
+## 13. Local deployment architecture
+
+**Native (current host):**
+```
+scripts/start.ps1
+ ├─ 8 × .venv\Scripts\python -m uvicorn app.main:app --port 8001..8008  (cwd = services/<svc>)
+ ├─ 1 × uvicorn for api-gateway on 8000
+ ├─ npm run dev (Vite) on 5173
+ └─ logs → logs/<name>.log, PIDs → logs/pids.json
+SQLite files → data/<service>.db (git-ignored)
+```
+**Containers (future, when virtualization is available):** `docker compose up --build` starts `postgres` (one database + restricted user per service, created by `scripts/db/init-db.sh`), the 8 services, the gateway and the frontend, with health-check-gated `depends_on`.
+
+## 14. Project folder structure
+```
+insurance-marketplace/
+├── .claude/frontend/skills.md      # frontend agent instructions
+├── api-gateway/                    # FastAPI reverse proxy
+│   ├── app/{main.py,config.py,proxy.py}
+│   ├── tests/  Dockerfile  requirements.txt
+├── services/
+│   ├── common/coverwise_common/    # shared lib: config, db, logging, errors, security, health, http, app factory
+│   ├── auth-service/
+│   │   ├── app/{main.py,models.py,schemas.py,routes.py,seed.py}
+│   │   ├── tests/  Dockerfile  requirements.txt
+│   ├── customer-service/  catalog-service/  quote-service/  policy-service/
+│   └── payment-service/  claims-service/  notification-service/   (same layout)
+├── frontend/                       # React + Vite
+│   ├── src/{api,components,context,pages,styles,test}
+│   ├── index.html  package.json  vite.config.js  eslint.config.js  Dockerfile
+├── tests/                          # cross-service suites (run against live stack)
+│   ├── conftest.py  contract/  integration/  e2e/
+├── scripts/                        # PowerShell harness + db init
+├── data/  logs/                    # runtime, git-ignored
+├── ARCHITECTURE.md AGENT.md CLAUDE.md HARNESS.md TASKS.md README.md
+├── docker-compose.yml  .env.example  .gitignore  ruff.toml  requirements-dev.txt
+```

@@ -1,0 +1,138 @@
+# CoverWise — containerized deployment (PostgreSQL, one DB + restricted user per service).
+# NOTE: not runnable on the current development host (no virtualization support);
+# local execution there uses scripts/start.ps1 (Uvicorn + SQLite). See README.md.
+#
+#   docker compose --env-file .env up --build -d
+#
+x-service: &service
+  env_file: .env
+  restart: unless-stopped
+  environment: &service-env
+    AUTH_SERVICE_URL: http://auth-service:8001
+    CUSTOMER_SERVICE_URL: http://customer-service:8002
+    CATALOG_SERVICE_URL: http://catalog-service:8003
+    QUOTE_SERVICE_URL: http://quote-service:8004
+    POLICY_SERVICE_URL: http://policy-service:8005
+    PAYMENT_SERVICE_URL: http://payment-service:8006
+    CLAIMS_SERVICE_URL: http://claims-service:8007
+    NOTIFICATION_SERVICE_URL: http://notification-service:8008
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set in .env}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD}
+      QUOTE_DB_PASSWORD: ${QUOTE_DB_PASSWORD}
+      POLICY_DB_PASSWORD: ${POLICY_DB_PASSWORD}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      CLAIMS_DB_PASSWORD: ${CLAIMS_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/db/init-db.sh:/docker-entrypoint-initdb.d/10-init-db.sh:ro
+    ports:
+      - "5433:5432"   # host 5432 is used by a local PostgreSQL install
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  auth-service:
+    <<: *service
+    build: { context: ., dockerfile: services/auth-service/Dockerfile }
+    environment:
+      <<: *service-env
+      AUTH_DATABASE_URL: postgresql+psycopg://cw_auth:${AUTH_DB_PASSWORD}@postgres:5432/coverwise_auth
+    ports: ["8001:8001"]
+
+  customer-service:
+    <<: *service
+    build: { context: ., dockerfile: services/customer-service/Dockerfile }
+    environment:
+      <<: *service-env
+      CUSTOMER_DATABASE_URL: postgresql+psycopg://cw_customer:${CUSTOMER_DB_PASSWORD}@postgres:5432/coverwise_customer
+    ports: ["8002:8002"]
+
+  catalog-service:
+    <<: *service
+    build: { context: ., dockerfile: services/catalog-service/Dockerfile }
+    environment:
+      <<: *service-env
+      CATALOG_DATABASE_URL: postgresql+psycopg://cw_catalog:${CATALOG_DB_PASSWORD}@postgres:5432/coverwise_catalog
+    ports: ["8003:8003"]
+
+  quote-service:
+    <<: *service
+    build: { context: ., dockerfile: services/quote-service/Dockerfile }
+    environment:
+      <<: *service-env
+      QUOTE_DATABASE_URL: postgresql+psycopg://cw_quote:${QUOTE_DB_PASSWORD}@postgres:5432/coverwise_quote
+    ports: ["8004:8004"]
+
+  policy-service:
+    <<: *service
+    build: { context: ., dockerfile: services/policy-service/Dockerfile }
+    environment:
+      <<: *service-env
+      POLICY_DATABASE_URL: postgresql+psycopg://cw_policy:${POLICY_DB_PASSWORD}@postgres:5432/coverwise_policy
+    ports: ["8005:8005"]
+
+  payment-service:
+    <<: *service
+    build: { context: ., dockerfile: services/payment-service/Dockerfile }
+    environment:
+      <<: *service-env
+      PAYMENT_DATABASE_URL: postgresql+psycopg://cw_payment:${PAYMENT_DB_PASSWORD}@postgres:5432/coverwise_payment
+    ports: ["8006:8006"]
+
+  claims-service:
+    <<: *service
+    build: { context: ., dockerfile: services/claims-service/Dockerfile }
+    environment:
+      <<: *service-env
+      CLAIMS_DATABASE_URL: postgresql+psycopg://cw_claims:${CLAIMS_DB_PASSWORD}@postgres:5432/coverwise_claims
+    ports: ["8007:8007"]
+
+  notification-service:
+    <<: *service
+    build: { context: ., dockerfile: services/notification-service/Dockerfile }
+    environment:
+      <<: *service-env
+      NOTIFICATION_DATABASE_URL: postgresql+psycopg://cw_notification:${NOTIFICATION_DB_PASSWORD}@postgres:5432/coverwise_notification
+    ports: ["8008:8008"]
+
+  api-gateway:
+    build: { context: ., dockerfile: api-gateway/Dockerfile }
+    env_file: .env
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+    ports: ["8000:8000"]
+    depends_on:
+      auth-service: { condition: service_healthy }
+      customer-service: { condition: service_healthy }
+      catalog-service: { condition: service_healthy }
+      quote-service: { condition: service_healthy }
+      policy-service: { condition: service_healthy }
+      payment-service: { condition: service_healthy }
+      claims-service: { condition: service_healthy }
+      notification-service: { condition: service_healthy }
+
+  frontend:
+    build: { context: ./frontend }
+    environment:
+      VITE_API_URL: http://localhost:8000/api
+    ports: ["5173:5173"]
+    depends_on:
+      api-gateway: { condition: service_started }
+
+volumes:
+  pgdata:

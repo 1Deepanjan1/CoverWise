@@ -1,0 +1,57 @@
+:root {
+  /* Brand */
+  --color-primary: #0b3d91;
+  --color-primary-dark: #082c69;
+  --color-primary-light: #e8effb;
+  --color-accent: #0d9488;
+  --color-accent-dark: #0f766e;
+  --color-accent-light: #e6f7f5;
+
+  /* Neutrals */
+  --color-bg: #f5f7fb;
+  --color-surface: #ffffff;
+  --color-border: #dfe4ee;
+  --color-text: #1a2233;
+  --color-text-muted: #556079;
+  --color-heading: #0f1d3a;
+
+  /* Status */
+  --color-success: #15803d;
+  --color-success-bg: #e7f6ec;
+  --color-warning: #a15c07;
+  --color-warning-bg: #fdf3e1;
+  --color-danger: #b42318;
+  --color-danger-bg: #fdecea;
+  --color-info: #1d4ed8;
+  --color-info-bg: #e8effd;
+  --color-neutral-bg: #eef1f6;
+
+  /* Spacing (8px scale) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  --space-6: 48px;
+  --space-7: 64px;
+
+  /* Shape & depth */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgba(15, 29, 58, 0.06), 0 1px 3px rgba(15, 29, 58, 0.08);
+  --shadow-md: 0 4px 12px rgba(15, 29, 58, 0.08), 0 2px 4px rgba(15, 29, 58, 0.05);
+  --shadow-lg: 0 12px 32px rgba(15, 29, 58, 0.14);
+
+  /* Type */
+  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.5rem;
+  --font-size-2xl: 2rem;
+  --font-size-3xl: 2.75rem;
+
+  --container: 1200px;
+  --focus-ring: 0 0 0 3px rgba(13, 148, 136, 0.45);
+}

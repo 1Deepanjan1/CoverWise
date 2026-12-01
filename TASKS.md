@@ -1,0 +1,57 @@
+# TASKS — CoverWise Insurance Marketplace
+
+Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` blocked
+
+## Phase 0 — Environment
+- [x] Inspect workspace (empty) and prerequisites (Python 3.12/3.14, Node 24, npm 11, Git 2.56, Docker CLI 29.8, Compose v5.5)
+- [!] Docker engine — Docker Desktop reports "Virtualization support not detected"; engine cannot start on this host
+- [x] Decision (user-approved): native execution — Uvicorn per service, Vite frontend, **one SQLite DB per service**; Docker/Compose files kept for future PostgreSQL deployment
+- [x] Existing PostgreSQL 16 on :5432 left untouched
+
+## Phase 1 — Feature planning
+- [x] Functional / non-functional requirements, MVP scope, acceptance criteria (see ARCHITECTURE.md §2–3)
+
+## Phase 2 — Architecture
+- [x] ARCHITECTURE.md (updated for native SQLite execution)
+
+## Phase 3 — Agent context
+- [x] AGENT.md
+- [x] CLAUDE.md
+- [x] .claude/frontend/skills.md
+
+## Phase 4 — Harness
+- [x] Shared service library (config, logging, errors, auth, health, http, testing)
+- [x] Dockerfiles + docker-compose.yml (+ PostgreSQL init script, restricted role per service) — retained, compose config validated, not runnable on this host
+- [x] .env.example, .gitignore, .dockerignore, ruff.toml
+- [x] PowerShell scripts: setup, start, stop, status (-Watch), test, lint, e2e
+- [x] Test suites: unit (per service + gateway + frontend), contract, integration/authz, e2e journey
+- [x] HARNESS.md
+
+## Phase 5 — Implementation
+- [x] auth-service (Argon2id, JWT, seeded admin/demo)
+- [x] customer-service
+- [x] catalog-service (+ 6 providers, 4 categories, 16 plans)
+- [x] quote-service (premium engine + comparison)
+- [x] policy-service (purchase, activation, renewal, cancel, expiry)
+- [x] payment-service (2-level idempotency, safe activation retry)
+- [x] claims-service (submission, timeline, admin review)
+- [x] notification-service
+- [x] api-gateway (routing, JWT pre-check, CORS, /internal blocking, aggregated health)
+- [x] frontend (all 12 required pages)
+
+## Phase 6 — Local execution & validation
+- [x] All 9 backend processes healthy, databases up
+- [x] Unit tests green (64 backend + 25 frontend)
+- [x] Contract + authz tests green
+- [x] E2E customer journey green (29 live tests)
+- [x] Frontend verified in browser (full journey incl. admin approval)
+- [x] README.md
+
+## Phase 7 — Final review
+- [x] Final report (features, health, tests, security, limitations)
+
+## Known limitations / follow-ups
+- Docker/PostgreSQL mode not executed on this host (no virtualization); compose file only syntax-validated
+- No DB migrations (create_all), no refresh tokens, no email/SMS, no claim document upload
+- No rate limiting on login
+- 11 ESLint warnings (react-refresh fast-refresh hints)

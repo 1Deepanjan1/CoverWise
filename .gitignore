@@ -1,0 +1,56 @@
+# secrets
+.env
+.env.*
+!.env.example
+frontend/.env
+!frontend/.env.example
+
+# runtime / local databases
+data/
+logs/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pid
+
+# secrets / keys
+*.pem
+*.key
+*.p12
+secrets/
+
+# temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# node
+node_modules/
+frontend/dist/
+coverage/
+
+# editors / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

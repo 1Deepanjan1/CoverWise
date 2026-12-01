@@ -1,0 +1,153 @@
+import { useState } from 'react';
+import * as api from '../api/client.js';
+import { ClaimsTable, PaymentsTable, PlansTable, PoliciesTable } from '../components/admin/AdminTables.jsx';
+import ClaimReview from '../components/admin/ClaimReview.jsx';
+import PlanEditor from '../components/admin/PlanEditor.jsx';
+import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components/ui.jsx';
+import { useAsync } from '../hooks/useAsync.js';
+import { formatCurrency } from '../utils/format.js';
+
+const TABS = [
+  ['overview', 'Overview'],
+  ['plans', 'Plans'],
+  ['claims', 'Claims review'],
+  ['policies', 'Policies'],
+  ['payments', 'Payments'],
+];
+const CLAIM_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'];
+
+function Stat({ label, value, sub }) {
+  return (
+    <Card className="summary-card">
+      <div className="label">{label}</div>
+      <div className="value">{value}</div>
+      {sub && <div className="small muted">{sub}</div>}
+    </Card>
+  );
+}
+
+export default function Admin() {
+  const [tab, setTab] = useState('overview');
+  const [claimFilter, setClaimFilter] = useState('');
+  const plans = useAsync(api.adminListPlans, []);
+  const providers = useAsync(api.getProviders, []);
+  const claims = useAsync(() => api.adminListClaims(claimFilter), [claimFilter]);
+  const policies = useAsync(api.adminListPolicies, []);
+  const payments = useAsync(api.adminListPayments, []);
+  const users = useAsync(api.listUsers, []);
+  const [editing, setEditing] = useState(null); // null | 'new' | plan
+  const [reviewing, setReviewing] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const [actionError, setActionError] = useState(null);
+
+  async function savePlan(payload) {
+    if (editing === 'new') {
+      const created = await api.createPlan(payload);
+      plans.setData((list) => [created, ...(list || [])]);
+    } else {
+      const updated = await api.updatePlan(editing.id, payload);
+      plans.setData((list) => list.map((p) => (p.id === updated.id ? updated : p)));
+    }
+    setEditing(null);
+  }
+
+  async function deactivate(plan) {
+    if (!window.confirm(`Deactivate ${plan.name}? Customers will no longer see it.`)) return;
+    setBusyId(plan.id);
+    setActionError(null);
+    try {
+      const updated = await api.deactivatePlan(plan.id);
+      plans.setData((list) => list.map((p) => (p.id === plan.id ? { ...p, ...(updated || {}), is_active: false } : p)));
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function review(id, body) {
+    const updated = await api.reviewClaim(id, body);
+    claims.setData((list) => list.map((c) => (c.id === id ? updated : c)));
+    setReviewing(updated.status === 'UNDER_REVIEW' ? updated : null);
+  }
+
+  const paid = (payments.data || []).filter((p) => p.status === 'SUCCESS');
+  const revenue = paid.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const count = (s, fn) => (s.loading ? '…' : s.error ? '—' : fn(s.data || []));
+
+  return (
+    <div className="container page">
+      <div className="page-header">
+        <div>
+          <h1>Admin dashboard</h1>
+          <p>Manage the catalog, review claims and monitor sales.</p>
+        </div>
+      </div>
+      <div className="tabs" role="tablist" aria-label="Admin sections">
+        {TABS.map(([id, label]) => (
+          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} className="tab" onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {actionError && <div style={{ marginBottom: 16 }}><ErrorMessage error={actionError} /></div>}
+
+      <section role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {tab === 'overview' && (
+          <div className="grid-3">
+            <Stat label="Registered users" value={count(users, (d) => d.length)} />
+            <Stat label="Active plans" value={count(plans, (d) => d.filter((p) => p.is_active).length)} sub={plans.data ? `${plans.data.length} total` : undefined} />
+            <Stat label="Active policies" value={count(policies, (d) => d.filter((p) => p.status === 'ACTIVE').length)} sub={policies.data ? `${policies.data.length} total` : undefined} />
+            <Stat label="Premium collected" value={payments.loading ? '…' : formatCurrency(revenue)} sub={`${paid.length} successful payments`} />
+            <Stat label="Claims awaiting action" value={count(claims, (d) => d.filter((c) => c.status === 'SUBMITTED' || c.status === 'UNDER_REVIEW').length)} />
+            <Stat label="Failed payments" value={count(payments, (d) => d.filter((p) => p.status === 'FAILED').length)} />
+          </div>
+        )}
+
+        {tab === 'plans' && (
+          <>
+            <div className="row-between" style={{ marginBottom: 16 }}>
+              <h2 style={{ margin: 0 }}>Plans</h2>
+              <Button onClick={() => setEditing('new')} disabled={!providers.data}>+ New plan</Button>
+            </div>
+            <AsyncView state={plans} loadingLabel="Loading plans…" empty={<EmptyState title="No plans" message="Create the first plan." />}>
+              {(list) => <PlansTable plans={list} onEdit={setEditing} onDeactivate={deactivate} busyId={busyId} />}
+            </AsyncView>
+          </>
+        )}
+
+        {tab === 'claims' && (
+          <>
+            <div className="row-between" style={{ marginBottom: 16 }}>
+              <h2 style={{ margin: 0 }}>Claims review queue</h2>
+              <div className="field" style={{ minWidth: 200 }}>
+                <label htmlFor="claim-filter">Status</label>
+                <select id="claim-filter" value={claimFilter} onChange={(e) => setClaimFilter(e.target.value)}>
+                  {CLAIM_FILTERS.map((s) => <option key={s} value={s}>{s ? s.replace('_', ' ').toLowerCase() : 'All statuses'}</option>)}
+                </select>
+              </div>
+            </div>
+            <AsyncView state={claims} loadingLabel="Loading claims…" empty={<EmptyState title="No claims in this queue" />}>
+              {(list) => <ClaimsTable claims={list} onReview={setReviewing} />}
+            </AsyncView>
+          </>
+        )}
+
+        {tab === 'policies' && (
+          <AsyncView state={policies} loadingLabel="Loading policies…" empty={<EmptyState title="No policies yet" />}>
+            {(list) => <PoliciesTable policies={list} />}
+          </AsyncView>
+        )}
+
+        {tab === 'payments' && (
+          <AsyncView state={payments} loadingLabel="Loading payments…" empty={<EmptyState title="No payments yet" />}>
+            {(list) => <PaymentsTable payments={list} />}
+          </AsyncView>
+        )}
+      </section>
+
+      {editing && <PlanEditor plan={editing === 'new' ? null : editing} providers={providers.data || []} onSave={savePlan} onClose={() => setEditing(null)} />}
+      {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} />}
+    </div>
+  );
+}
