@@ -13,6 +13,9 @@ const TONES = {
   EXPIRED: 'neutral',
   USED: 'neutral',
   NOT_APPLICABLE: 'neutral',
+  INDEXED: 'success',
+  QUEUED: 'info',
+  PROCESSING: 'warning',
   FAILED: 'danger',
   REJECTED: 'danger',
 };

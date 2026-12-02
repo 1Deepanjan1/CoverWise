@@ -13,7 +13,7 @@ Message = dict[str, str]
 _DOC = re.compile(r'<document index="(\d+)"[^>]*>(.*?)</document>', re.S)
 _QUESTION = re.compile(r"QUESTION:\s*(.*)\Z", re.S)
 # Sentence boundary, but not after abbreviations common in Indian insurance text ("Rs. 5,000", "No. 4").
-_SENTENCE = re.compile(r"(?<![Rr]s\.)(?<!No\.)(?<!Dr\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+")
+_SENTENCE = re.compile(r"(?<!\b[Rr]s\.)(?<!\bNo\.)(?<!\bDr\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+")
 
 
 class ChatModel(Protocol):

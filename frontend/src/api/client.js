@@ -63,19 +63,71 @@ export async function request(path, { method = 'GET', body, headers = {}, query 
     }
   }
 
-  if (!res.ok) {
-    const err = data && data.error ? data.error : {};
-    const apiError = new ApiError({
-      status: res.status,
-      code: err.code || `HTTP_${res.status}`,
-      message: err.message || defaultMessage(res.status),
-      requestId: err.request_id,
-      details: err.details,
-    });
-    if (res.status === 401 && token && unauthorizedHandler) unauthorizedHandler();
-    throw apiError;
-  }
+  if (!res.ok) throw toApiError(res.status, data, token);
   return data;
+}
+
+/** Builds an ApiError from an error envelope and triggers the 401 handler for signed-in users. */
+function toApiError(status, data, token) {
+  const err = data && data.error ? data.error : {};
+  if (status === 401 && token && unauthorizedHandler) unauthorizedHandler();
+  return new ApiError({
+    status,
+    code: err.code || `HTTP_${status}`,
+    message: err.message || defaultMessage(status),
+    requestId: err.request_id,
+    details: err.details,
+  });
+}
+
+/** fetch with auth + network/error handling; returns the ok Response for non-JSON bodies. */
+async function fetchOk(path, init = {}) {
+  const token = getToken();
+  const headers = { ...(init.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res;
+  try {
+    res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      message: 'Cannot reach the CoverWise servers. Please check your connection and try again.',
+    });
+  }
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = JSON.parse(await res.text());
+    } catch {
+      data = null;
+    }
+    throw toApiError(res.status, data, token);
+  }
+  return res;
+}
+
+/** Splits server-sent-event text into [{event, data}] and returns the unparsed remainder. */
+export function parseSSE(buffer) {
+  const events = [];
+  const blocks = buffer.split('\n\n');
+  const rest = blocks.pop();
+  blocks.forEach((block) => {
+    let event = 'message';
+    let data = '';
+    block.split('\n').forEach((line) => {
+      if (line.startsWith('event: ')) event = line.slice(7);
+      else if (line.startsWith('data: ')) data += line.slice(6);
+    });
+    if (data) {
+      try {
+        events.push({ event, data: JSON.parse(data) });
+      } catch {
+        /* ignore malformed event */
+      }
+    }
+  });
+  return { events, rest };
 }
 
 function defaultMessage(status) {
@@ -152,3 +204,61 @@ export const listNotifications = () => request('/notifications');
 export const getUnreadCount = () => request('/notifications/unread-count');
 export const markNotificationRead = (id) => request(`/notifications/${id}/read`, { method: 'POST' });
 export const markAllNotificationsRead = () => request('/notifications/read-all', { method: 'POST' });
+
+// ---- AI Policy Assistant ----
+/**
+ * Streams an answer. Calls onToken(text) for each streamed piece and resolves with the final,
+ * validated payload ({answer, citations, refused, ...}). Always display the final `answer`.
+ */
+export async function askAssistant(payload, { onToken, onMeta, signal } = {}) {
+  const res = await fetchOk('/assistant/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ ...payload, stream: true }),
+    signal,
+  });
+  let buffer = '';
+  let done = null;
+  const handle = (text) => {
+    const parsed = parseSSE(buffer + text);
+    buffer = parsed.rest;
+    parsed.events.forEach(({ event, data }) => {
+      if (event === 'meta') onMeta?.(data);
+      else if (event === 'token') onToken?.(data.text);
+      else if (event === 'done') done = data;
+      else if (event === 'error') throw new ApiError({ status: 503, code: data.code, message: data.message });
+    });
+  };
+  if (res.body && res.body.getReader) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    for (;;) {
+      const { value, done: finished } = await reader.read();
+      if (finished) break;
+      handle(decoder.decode(value, { stream: true }));
+    }
+  } else {
+    handle(await res.text());
+  }
+  handle('\n\n');
+  if (!done) throw new ApiError({ status: 502, code: 'STREAM_INCOMPLETE', message: 'The answer was interrupted. Please try again.' });
+  return done;
+}
+export const getConversation = (id) => request(`/assistant/conversations/${encodeURIComponent(id)}`);
+export const sendAssistantFeedback = (messageId, rating) =>
+  request('/assistant/feedback', { method: 'POST', body: { message_id: messageId, rating } });
+
+// ---- knowledge base documents ----
+export const listDocuments = () => request('/documents');
+export const reindexDocument = (id) => request(`/documents/${id}/reindex`, { method: 'POST' });
+export const deactivateDocument = (id) => request(`/documents/${id}/deactivate`, { method: 'POST' });
+/** formData: file, title, doc_type, visibility, category?, plan_id?, provider? */
+export async function uploadDocument(formData) {
+  const res = await fetchOk('/documents', { method: 'POST', body: formData, headers: { Accept: 'application/json' } });
+  return res.json();
+}
+/** Downloads a document PDF (auth required) and returns a Blob for an object URL. */
+export async function fetchDocumentFile(id) {
+  const res = await fetchOk(`/documents/${encodeURIComponent(id)}/file`);
+  return res.blob();
+}

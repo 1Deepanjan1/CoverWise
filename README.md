@@ -101,3 +101,23 @@ docker compose down
 | Slow requests on Windows | Use `127.0.0.1` rather than `localhost` for service URLs (IPv6 fallback delay) — defaults already do |
 | Scripts blocked by execution policy | `Set-ExecutionPolicy -Scope Process Bypass` in that PowerShell window |
 | `docker` fails with virtualization error | Expected on this host — use native mode |
+| Assistant always says "couldn't find this" | Knowledge base is empty: run `.\scripts\seed-knowledge.ps1` (stack running) |
+
+## AI Policy Assistant (Phase 1, branch `feature/enterprise-ai`)
+Customers can ask questions about plan coverage, waiting periods, exclusions and claims from the **Ask CoverWise** button. Answers come only from uploaded policy documents and show page citations, or the assistant says the documents don't cover it. Admins manage documents in **Admin › Knowledge base**.
+
+| Component | Port | Swagger |
+|---|---|---|
+| document-service | 8009 | http://localhost:8009/docs |
+| rag-service | 8010 | http://localhost:8010/docs |
+
+```powershell
+.\scripts\start.ps1
+```
+```powershell
+.\scripts\seed-knowledge.ps1
+```
+```powershell
+.\scripts\ai-eval.ps1
+```
+By default `AI_PROVIDER=fake`: deterministic offline models, so no Azure account or key is needed. To use Azure OpenAI, set `AI_PROVIDER=azure` and the `AZURE_OPENAI_*` variables in `.env` (see `.env.example`), restart, then run `.\scripts\seed-knowledge.ps1 -Reindex` to rebuild the embeddings. Details: ARCHITECTURE.md §15 and HARNESS.md §7.

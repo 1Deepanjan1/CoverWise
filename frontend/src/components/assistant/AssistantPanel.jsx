@@ -1,0 +1,100 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '../ui.jsx';
+import AssistantMessage from './AssistantMessage.jsx';
+
+const SUGGESTIONS = [
+  'What is the waiting period for pre-existing diseases?',
+  'What is not covered under this plan?',
+  'Which documents do I need for a hospitalisation claim?',
+];
+
+export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, onClose }) {
+  const [text, setText] = useState('');
+  const [sourceError, setSourceError] = useState('');
+  const listRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    listRef.current?.lastElementChild?.scrollIntoView?.({ block: 'end' });
+  }, [chat.messages]);
+
+  function submit(e) {
+    e.preventDefault();
+    if (!text.trim() || chat.busy) return;
+    chat.send(text);
+    setText('');
+  }
+
+  async function openSource(id) {
+    setSourceError('');
+    try {
+      await chat.openSource(id);
+    } catch (err) {
+      setSourceError(err.message || 'Could not open the document.');
+    }
+  }
+
+  return (
+    <section className="assistant-panel" role="dialog" aria-label="Ask CoverWise" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <header className="assistant-head">
+        <div>
+          <h2>Ask CoverWise</h2>
+          <p className="small muted">{scopeLabel}</p>
+        </div>
+        <div className="assistant-head-actions">
+          {chat.messages.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={chat.reset}>New chat</Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close assistant">✕</Button>
+        </div>
+      </header>
+
+      {!signedIn ? (
+        <div className="assistant-empty">
+          <p>Sign in to ask questions about plan coverage, exclusions and claims. Answers come from the policy documents, with page references.</p>
+          <Link className="btn btn-primary" to={loginHref}>Sign in</Link>
+        </div>
+      ) : (
+        <>
+          <ol className="assistant-list" ref={listRef} aria-live="polite">
+            {chat.messages.length === 0 && (
+              <li className="assistant-empty">
+                <p>Ask about coverage, waiting periods, exclusions or how to claim. I answer only from CoverWise policy documents and show the source.</p>
+                <div className="assistant-suggestions">
+                  {SUGGESTIONS.map((s) => (
+                    <button key={s} type="button" className="chip" onClick={() => chat.send(s)}>{s}</button>
+                  ))}
+                </div>
+              </li>
+            )}
+            {chat.messages.map((m) => (
+              <AssistantMessage key={m.id} message={m} onOpenSource={openSource} onRate={chat.rate} />
+            ))}
+          </ol>
+          {sourceError && <p className="assistant-note is-error" role="alert">{sourceError}</p>}
+          <form className="assistant-form" onSubmit={submit}>
+            <label htmlFor="assistant-input" className="sr-only">Your question</label>
+            <textarea
+              id="assistant-input"
+              ref={inputRef}
+              rows={2}
+              maxLength={2000}
+              value={text}
+              placeholder="Ask about this plan…"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) submit(e);
+              }}
+            />
+            <Button type="submit" loading={chat.busy} disabled={!text.trim()}>Send</Button>
+          </form>
+          <p className="assistant-disclaimer">AI answers can be incomplete. The policy wording always applies, and claims are decided by CoverWise staff.</p>
+        </>
+      )}
+    </section>
+  );
+}

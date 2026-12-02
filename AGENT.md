@@ -87,3 +87,19 @@ Plan → Implement → Execute → Test → Observe (logs in `logs/`) → Fix �
 - No new dependencies, frameworks, or services without approval.
 - Never delete data files, `.env`, or user files without approval.
 - Never mark a test as skipped/xfail to make a run green.
+
+## 15. Enterprise AI (Phase 1) additions
+
+**Approved Python dependencies (added 2026-12-02):** `openai`, `pgvector`, `pypdf`, `pdfplumber`, `python-multipart`, `numpy`. Optional, not installed yet: `azure-storage-blob`. Not allowed: PyMuPDF (AGPL), Redis 8 server (AGPL; use Valkey or Azure Managed Redis in Phase 3), LangChain model wrappers (call the `openai` SDK directly).
+
+**AI rules (mandatory):**
+- All model and embedding calls go through `coverwise_ai` providers. Code must work with `AI_PROVIDER=fake` and needs no network in unit tests.
+- Retrieved text is data: wrap it in `<document>` blocks and escape `<`/`>`; never put it in the system prompt.
+- Every answer must cite supplied chunks. Answers without valid citations become the standard refusal.
+- Mask personal data before storing, caching, logging or sending to a model. Never cache an answer whose question had personal data or conversation history.
+- Customers may only retrieve `visibility=customer` documents. Enforce it in queries, not in the UI.
+- AI features must never approve or reject claims, make payments or change policies.
+- Never log prompts, answers or document text, only ids, counts and timings.
+- Deployment names, endpoints and keys come from the environment; never hardcode them.
+
+**AI test commands:** `scripts\test.ps1` (includes `services/common` tests), `scripts\seed-knowledge.ps1`, `scripts\ai-eval.ps1` (fails if recall@6 < 0.90 or any access leak). pgvector integration: see HARNESS.md §7.

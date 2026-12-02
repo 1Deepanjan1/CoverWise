@@ -15,7 +15,8 @@ OVERLAP_CHARS = int(TARGET_CHARS * 0.15)
 
 _NUMBERED = re.compile(r"^\d+(\.\d+)*\.?\s+[A-Za-z].{0,80}$")
 _CAPS = re.compile(r"^[A-Z][A-Z0-9 &/,()-]{3,70}$")
-_SENTENCE = re.compile(r"(?<![Rr]s\.)(?<!No\.)(?<!Dr\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+")  # keep "Rs. 5,000" whole
+# Sentence boundary, but not after abbreviations such as "Rs. 5,000" or "No. 4".
+_SENTENCE = re.compile(r"(?<!\b[Rr]s\.)(?<!\bNo\.)(?<!\bDr\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+")
 
 SECTION_TYPES = [
     ("exclusion", ("exclusion", "not covered", "excluded")),

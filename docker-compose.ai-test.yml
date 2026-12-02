@@ -1,0 +1,82 @@
+# Isolated pgvector integration-test stack for the Azure VM (Phase 1).
+#
+# Separate Compose project (its own network, volume and container names) so it never touches the live
+# 11-container stack. The database port is bound to 127.0.0.1 only, and every container has CPU/memory limits.
+#
+#   cp .env.ai-test.example .env.ai-test        # then set a strong AI_TEST_DB_PASSWORD
+#   docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test up -d pgvector
+#   docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test run --rm rag-pgvector-tests
+#   docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test down        # add -v to delete test data
+#
+name: coverwise-ai-test
+
+services:
+  pgvector:
+    image: pgvector/pgvector:pg16    # pin a digest once validated: docker inspect --format '{{index .RepoDigests 0}}'
+    container_name: coverwise-ai-test-pgvector
+    environment:
+      POSTGRES_USER: cw_rag
+      POSTGRES_PASSWORD: ${AI_TEST_DB_PASSWORD:?set AI_TEST_DB_PASSWORD in .env.ai-test}
+      POSTGRES_DB: coverwise_knowledge
+    ports:
+      - "127.0.0.1:${AI_TEST_DB_PORT:-5434}:5432"   # localhost only; live Postgres keeps its own port
+    volumes:
+      - ai-test-pgdata:/var/lib/postgresql/data
+    mem_limit: 512m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cw_rag -d coverwise_knowledge"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: "no"
+
+  # Runs the rag-service unit suite against real PostgreSQL + pgvector (HNSW, tsvector, iterative scan).
+  rag-pgvector-tests:
+    image: python:3.12-slim
+    working_dir: /src
+    volumes:
+      - ./:/src:ro
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      RAG_TEST_DATABASE_URL: postgresql+psycopg://cw_rag:${AI_TEST_DB_PASSWORD}@pgvector:5432/coverwise_knowledge
+    command: >
+      sh -c "pip install -q --disable-pip-version-check -r requirements-dev.txt &&
+             cd services/rag-service && python -m pytest -q -p no:cacheprovider"
+    depends_on:
+      pgvector:
+        condition: service_healthy
+    mem_limit: 768m
+    cpus: 1.0
+    profiles: ["tests"]
+
+  # Optional smoke stack (document + rag services) for trying Azure OpenAI on the VM before integration.
+  document-service:
+    build: { context: ., dockerfile: services/document-service/Dockerfile }
+    container_name: coverwise-ai-test-document
+    env_file: .env.ai-test
+    environment:
+      DOCUMENT_DATABASE_URL: sqlite:////tmp/document.db
+      BLOB_DIR: /tmp/blobs
+      RAG_SERVICE_URL: http://rag-service:8010
+    ports: ["127.0.0.1:18009:8009"]
+    mem_limit: 512m
+    cpus: 0.5
+    profiles: ["stack"]
+
+  rag-service:
+    build: { context: ., dockerfile: services/rag-service/Dockerfile }
+    container_name: coverwise-ai-test-rag
+    env_file: .env.ai-test
+    environment:
+      RAG_DATABASE_URL: postgresql+psycopg://cw_rag:${AI_TEST_DB_PASSWORD}@pgvector:5432/coverwise_knowledge
+    ports: ["127.0.0.1:18010:8010"]
+    depends_on:
+      pgvector:
+        condition: service_healthy
+    mem_limit: 768m
+    cpus: 1.0
+    profiles: ["stack"]
+
+volumes:
+  ai-test-pgdata:

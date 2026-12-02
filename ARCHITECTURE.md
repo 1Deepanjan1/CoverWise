@@ -313,3 +313,45 @@ insurance-marketplace/
 ├── ARCHITECTURE.md AGENT.md CLAUDE.md HARNESS.md TASKS.md README.md
 ├── docker-compose.yml  .env.example  .gitignore  ruff.toml  requirements-dev.txt
 ```
+
+## 15. Enterprise AI: Phase 1, AI Policy Assistant (implemented on `feature/enterprise-ai`)
+
+The proposed target design lives in `docs/enterprise-ai-architecture.html`. This section records what Phase 1 actually adds.
+
+### 15.1 New components
+| Component | Port | Owns | Responsibility |
+|---|---|---|---|
+| `coverwise_ai` (shared library, `services/common/coverwise_ai`) | — | — | Provider interfaces with fake + Azure implementations (`ChatModel`, `EmbeddingModel`), prompt templates, guardrails (prompt-injection heuristics, PII masking, citation validation), TTL cache, local blob store |
+| document-service | 8009 | `coverwise_document` DB + `data/blobs/` | Admin PDF upload (≤ 20 MB, `%PDF-` signature check, SHA-256 dedupe), versions, extraction (pypdf + pdfplumber tables), section-aware chunking (500–800 tokens, 15% overlap), section-type tagging, ingestion status, document visibility |
+| rag-service | 8010 | `coverwise_rag` DB (SQLite + FTS5 locally; PostgreSQL + pgvector in containers) | Knowledge index (chunks + 1536-dim embeddings), hybrid retrieval (vector + full-text, Reciprocal Rank Fusion, relevance gate), AI Policy Assistant with streamed answers, citations, conversations, feedback |
+
+Gateway routes added: `/api/documents/*` → document-service (20 MB body limit on this prefix only) and `/api/assistant/*` → rag-service (`assistant/chat` is streamed through as server-sent events). `/internal/*` stays blocked.
+
+### 15.2 API
+| Method & path | Auth | Purpose |
+|---|---|---|
+| POST `/documents` (multipart: file, title, doc_type, visibility, category?, plan_id?, provider?) | A | Upload → 202; ingestion runs in the background |
+| GET `/documents`, GET `/documents/{id}` | C | Admins: all; customers: active + `visibility=customer` only |
+| GET `/documents/{id}/file` | C | Current PDF (same visibility rule; 404 otherwise) |
+| POST `/documents/{id}/versions` · `/reindex` · `/deactivate` | A | New version, re-run pipeline, remove from search |
+| POST `/assistant/chat` `{message, conversation_id?, plan_id?, category?, stream}` | C | SSE events `meta` → `token`… → `done` (validated answer + citations), or JSON when `stream=false` |
+| GET `/assistant/conversations/{id}` | C (owner) | Conversation history (personal data masked) |
+| POST `/assistant/feedback` `{message_id, rating: ±1}` | C (owner) | Answer feedback |
+| POST `/internal/chunks` · `/internal/documents/{id}/deactivate` · `/internal/search` | I | Indexing (document-service), removal, search (Phase 2 agent, evaluation) |
+
+### 15.3 Data
+- **document DB**: `documents` (title, doc_type, category, plan_id, provider, visibility, is_active, current_version) and `document_versions` (file name, sha256, storage key, status QUEUED/PROCESSING/INDEXED/FAILED, error, pages, chunks, flagged chunks).
+- **rag DB**: `chunks` (document/plan metadata, visibility, section, section_type, pages, content, `embedding`, `is_active`, `flagged`), `index_state` (version counter for cache invalidation), `conversations`, `messages`, `feedback`. On PostgreSQL: `vector(1536)` + HNSW (`m=16, ef_construction=64`, `ef_search=80`, iterative scan) and a generated `tsvector` with a GIN index. On SQLite: float32 blobs + an FTS5 table.
+- A document's new version replaces its chunks in **one transaction**, so half-indexed versions are never served.
+
+### 15.4 Policy Assistant flow
+1. Input guard: length ≤ 2000, prompt-injection heuristics → polite out-of-scope reply (no model call).
+2. Personal data (card, Aadhaar, PAN, email, phone) masked before anything is stored, cached or sent to a model.
+3. Conversation loaded (owner only) or created; follow-ups are rewritten into a standalone question.
+4. Answer cache: key = hash(index version, role scope, filters, question). **Skipped when the question had personal data or depends on earlier turns.**
+5. Hybrid retrieval: vector top-20 + keyword top-20 → RRF → keep up to 6 chunks above the similarity gate; nothing relevant → "not in the documents" reply without a model call. Customers only ever retrieve `customer`-visible chunks; chunks that look like embedded instructions are stored with `flagged=true` and never retrieved.
+6. Generation: system rules + numbered `<document>` blocks (escaped; treated as data, not instructions).
+7. Output check: every citation must point at a supplied chunk; no valid citation or `NO_ANSWER` → refusal; identifiers masked again.
+
+### 15.5 Providers
+`AI_PROVIDER=fake` (default) uses deterministic hashed bag-of-words embeddings and a quoting fake chat model, so every test and local run works offline. `AI_PROVIDER=azure` uses Azure OpenAI (`AZURE_OPENAI_*` variables; planned deployments `gpt-5.4-mini` and `text-embedding-3-small` in South India). Redis, reranking, Prompt Shields and Azure Blob Storage are later phases.

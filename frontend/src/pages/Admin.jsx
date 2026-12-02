@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as api from '../api/client.js';
 import { ClaimsTable, PaymentsTable, PlansTable, PoliciesTable } from '../components/admin/AdminTables.jsx';
 import ClaimReview from '../components/admin/ClaimReview.jsx';
+import KnowledgeBase from '../components/admin/KnowledgeBase.jsx';
 import PlanEditor from '../components/admin/PlanEditor.jsx';
 import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components/ui.jsx';
 import { useAsync } from '../hooks/useAsync.js';
@@ -13,7 +14,9 @@ const TABS = [
   ['claims', 'Claims review'],
   ['policies', 'Policies'],
   ['payments', 'Payments'],
+  ['knowledge', 'Knowledge base'],
 ];
+const INDEXING = ['QUEUED', 'PROCESSING'];
 const CLAIM_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'];
 
 function Stat({ label, value, sub }) {
@@ -35,6 +38,16 @@ export default function Admin() {
   const policies = useAsync(api.adminListPolicies, []);
   const payments = useAsync(api.adminListPayments, []);
   const users = useAsync(api.listUsers, []);
+  const documents = useAsync(api.listDocuments, []);
+  const indexing = (documents.data || []).some((d) => INDEXING.includes(d.versions[d.versions.length - 1]?.status));
+  const reloadDocuments = documents.reload;
+
+  // While a document is being indexed, refresh the list every 2 seconds.
+  useEffect(() => {
+    if (!indexing) return undefined;
+    const timer = setInterval(reloadDocuments, 2000);
+    return () => clearInterval(timer);
+  }, [indexing, reloadDocuments]);
   const [editing, setEditing] = useState(null); // null | 'new' | plan
   const [reviewing, setReviewing] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -62,6 +75,36 @@ export default function Admin() {
       setActionError(err);
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function uploadDocument(formData) {
+    const created = await api.uploadDocument(formData);
+    documents.setData((list) => [...(list || []), created]);
+  }
+
+  async function documentAction(doc, action) {
+    if (action === 'deactivate' && !window.confirm(`Deactivate “${doc.title}”? The assistant will stop using it.`)) return;
+    setBusyId(doc.id);
+    setActionError(null);
+    try {
+      const updated = action === 'reindex' ? await api.reindexDocument(doc.id) : await api.deactivateDocument(doc.id);
+      documents.setData((list) => list.map((d) => (d.id === doc.id ? updated : d)));
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function openDocument(doc) {
+    setActionError(null);
+    try {
+      const url = URL.createObjectURL(await api.fetchDocumentFile(doc.id));
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      setActionError(err);
     }
   }
 
@@ -142,6 +185,22 @@ export default function Admin() {
         {tab === 'payments' && (
           <AsyncView state={payments} loadingLabel="Loading payments…" empty={<EmptyState title="No payments yet" />}>
             {(list) => <PaymentsTable payments={list} />}
+          </AsyncView>
+        )}
+
+        {tab === 'knowledge' && (
+          <AsyncView state={documents} loadingLabel="Loading documents…" isEmpty={() => false}>
+            {(list) => (
+              <KnowledgeBase
+                documents={list}
+                plans={plans.data || []}
+                onUpload={uploadDocument}
+                onReindex={(d) => documentAction(d, 'reindex')}
+                onDeactivate={(d) => documentAction(d, 'deactivate')}
+                onOpen={openDocument}
+                busyId={busyId}
+              />
+            )}
           </AsyncView>
         )}
       </section>

@@ -55,3 +55,18 @@ Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` bl
 - No DB migrations (create_all), no refresh tokens, no email/SMS, no claim document upload
 - No rate limiting on login
 - 11 ESLint warnings (react-refresh fast-refresh hints)
+
+## Enterprise AI — Phase 1: RAG + AI Policy Assistant (branch `feature/enterprise-ai`)
+- [x] Architecture + roadmap (`docs/enterprise-ai-architecture.html`, infographic SVG/PNG)
+- [x] M1 `coverwise_ai` library (fake + Azure providers, prompts, guardrails, cache, local blob store) — 24 tests
+- [x] M1 fictional policy PDFs (16 plans + claims guide + admin-only guideline) and 68-question golden set
+- [x] M2 document-service :8009 (upload, validation, versions, extraction, chunking, tagging, visibility) — 10 tests
+- [x] M2 rag-service :8010 (SQLite/pgvector index, hybrid retrieval + RRF, relevance gate) — 22 tests
+- [x] M3 Policy Assistant (SSE, citations, refusal, injection guard, PII masking, safe cache, ownership, feedback)
+- [x] M3 gateway routes, 20 MB upload limit, streaming pass-through — 11 tests; live suites 36 passed
+- [x] M3 retrieval eval: recall@6 1.00, fact coverage@3 0.974, 0 access leaks (fake provider)
+- [x] M4 frontend: Ask CoverWise drawer + Admin › Knowledge base — 38 Vitest tests, browser-checked
+- [x] Isolated pgvector test stack for the VM (`docker-compose.ai-test.yml`, validated with `docker compose config`)
+- [ ] Run pgvector integration tests on the VM (manual step, user)
+- [ ] Create Azure OpenAI resource + deployments in South India (manual, needs approval) and run eval with real models
+- [ ] Commit/merge/push decisions (awaiting approval)

@@ -58,6 +58,12 @@ def test_fake_chat_keeps_rupee_amounts_whole():
     assert "Rs. 7,777 per year" in answer
 
 
+def test_fake_chat_still_splits_after_words_ending_in_rs():
+    chunk = ContextChunk(1, "T", "S", 1, 1, "Pre-existing diseases are covered after 2 years. Cataract after 3 years.")
+    answer = FakeChatModel().complete(build_rag_messages("When is cataract treatment allowed?", [chunk]))
+    assert "Cataract after 3 years" in answer and "Pre-existing" not in answer
+
+
 def test_fake_chat_returns_no_answer_without_overlap():
     msgs = build_rag_messages("Does it cover my pet dog?", _chunks())
     assert FakeChatModel().complete(msgs) == NO_ANSWER

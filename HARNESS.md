@@ -76,3 +76,34 @@ Rules: never skip/xfail a failing test, never weaken a security check to get gre
 | Live contract + integration + e2e | 29 passed |
 | Health | 8 services + gateway `ok`, all databases `up` |
 | Manual browser journey | Login → browse → compare → quote → buy → pay → claim → admin approve → notifications ✔ |
+
+## 7. Enterprise AI Phase 1 harness (branch `feature/enterprise-ai`)
+
+| Script | Purpose |
+|---|---|
+| `scripts\seed-knowledge.ps1 [-Reindex]` | Upload the 18 fictional PDFs in `data-seed\knowledge` through the gateway as admin and wait for indexing; `-Reindex` re-runs extraction/chunking/embedding for every active document |
+| `scripts\ai-eval.ps1 [-K 6]` | Retrieval evaluation on `tests\ai_eval\golden_questions.jsonl` (67 scored questions + 1 access-control probe): hit@1, recall@k, MRR, fact coverage, access leaks → `logs\ai-eval-retrieval.json`; exits 1 if recall@6 < 0.90 or any leak |
+| `scripts\knowledge\generate_policy_documents.py` | Regenerates the PDFs (printed with local Edge) and the golden set from the catalog seed data |
+
+**Local loop (offline, `AI_PROVIDER=fake`):** `test.ps1` → `stop.ps1; start.ps1` → `seed-knowledge.ps1` → `e2e.ps1` → `ai-eval.ps1`.
+
+**pgvector integration on the Azure VM (isolated, does not touch the live stack):**
+```bash
+cp .env.ai-test.example .env.ai-test          # set a strong AI_TEST_DB_PASSWORD
+docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test up -d pgvector
+docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test --profile tests run --rm rag-pgvector-tests
+docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test down     # -v also deletes the test volume
+```
+The same 22 rag-service tests then run against PostgreSQL + pgvector (HNSW, tsvector, iterative scan). Locally (no Docker), set `RAG_TEST_DATABASE_URL` to any pgvector database to do the same.
+
+**Results (2026-12-02, fake provider, SQLite):**
+| Check | Result |
+|---|---|
+| Ruff / ESLint | 0 errors (11 pre-existing ESLint warnings) |
+| Backend unit tests | 156 passed (common 24, auth 9, customer 6, catalog 5, quote 8, policy 9, payment 10, claims 6, notification 4, document 10, rag 22, gateway 11) |
+| Frontend unit tests | 38 passed (11 new assistant/knowledge-base tests) |
+| Live suites | 36 passed (contract + health for 10 services, authz, both e2e journeys, Policy Assistant e2e) |
+| Retrieval eval | recall@6 1.00 · hit@1 0.91 · MRR 0.948 · fact coverage@3 0.974 · 0 access leaks |
+| Not yet run | pgvector code path (needs the VM container), real Azure OpenAI quality (needs the resource) |
+
+**Issues found and fixed during Phase 1:** cover blocks (title + version line) outranking real sections → dropped short "Overview" blocks (fact coverage 0.79 → 0.97); sentence splitting broke "Rs. 7,777" and then merged sentences ending in "…years." → word-boundary abbreviation rule; gateway streamed raw bytes while dropping `content-encoding` → decoded `aiter_bytes()`.
