@@ -5,6 +5,7 @@ import pytest
 from app import assistant
 from coverwise_ai.chat import FakeChatModel
 from coverwise_ai.prompts import NO_ANSWER, OUT_OF_SCOPE_TEXT, REFUSAL_TEXT
+from coverwise_ai.usage import BudgetExceeded
 from coverwise_common.testing import auth_header, internal_header
 from tests.conftest import ASTER, index_doc
 
@@ -238,6 +239,42 @@ def test_auth_and_validation(client):
         ).status_code
         == 422
     )
+
+
+class OverBudget(FakeChatModel):
+    def complete(self, messages, max_tokens=700):
+        raise BudgetExceeded("Daily AI usage limit reached")
+
+    def stream(self, messages, max_tokens=700):
+        raise BudgetExceeded("Daily AI usage limit reached")
+        yield  # pragma: no cover
+
+
+def test_daily_budget_returns_429_for_chat_and_error_event_for_stream(client, monkeypatch):
+    monkeypatch.setattr(assistant, "get_chat_model", lambda: OverBudget())
+    r = client.post(
+        "/assistant/chat", json={"message": "What does Aster Care Plus cover?", "stream": False}, headers=CUSTOMER
+    )
+    assert r.status_code == 429 and r.json()["error"]["code"] == "AI_BUDGET_EXCEEDED"
+    r = client.post("/assistant/chat", json={"message": "What does Aster Care Plus cover?"}, headers=CUSTOMER)
+    assert '"code": "AI_BUDGET_EXCEEDED"' in r.text and "event: error" in r.text
+
+
+def test_daily_budget_blocks_query_embedding_and_indexing(client, monkeypatch):
+    from app import retrieval, routes
+
+    class NoEmbed:
+        def embed(self, texts):
+            raise BudgetExceeded("Daily AI usage limit reached")
+
+    monkeypatch.setattr(retrieval, "get_embedding_model", lambda: NoEmbed())
+    r = client.post(
+        "/assistant/chat", json={"message": "What does Aster Care Plus cover?", "stream": False}, headers=CUSTOMER
+    )
+    assert r.status_code == 429
+    monkeypatch.setattr(routes, "get_embedding_model", lambda: NoEmbed())
+    r = index_doc(client, 106, "Budget Test", [("1. Cover", "cover", "Covers budget testing.")])
+    assert r.status_code == 429 and r.json()["error"]["code"] == "AI_BUDGET_EXCEEDED"
 
 
 def test_vector_literal_format():

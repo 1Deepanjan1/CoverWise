@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from coverwise_ai.embeddings import get_embedding_model
 from coverwise_ai.guardrails import looks_like_injection
+from coverwise_ai.usage import BudgetExceeded
 from coverwise_common.errors import ApiError
 from coverwise_common.security import CurrentUser, get_current_user, require_internal
 
@@ -22,7 +23,10 @@ internal = APIRouter(prefix="/internal", tags=["internal"], dependencies=[Depend
 
 @router.post("/chat", response_model=ChatResponse)
 def chat(body: ChatRequest, user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)):
-    prep = assistant.prepare(db, user, body.message, body.conversation_id, body.category, body.plan_id)
+    try:  # query embedding and follow-up rewriting also count against the daily AI budget
+        prep = assistant.prepare(db, user, body.message, body.conversation_id, body.category, body.plan_id)
+    except BudgetExceeded as exc:
+        raise assistant.budget_error() from exc
     if body.stream:
         return StreamingResponse(
             assistant.stream_answer(prep, user),
@@ -81,6 +85,10 @@ def index_chunks(body: IndexRequest, db: Session = Depends(database.session)):
     texts = [f"{body.title} › {c.section}\n{c.content}" for c in body.chunks]
     try:
         vectors = get_embedding_model().embed(texts)
+    except BudgetExceeded as exc:
+        raise ApiError(
+            429, "Daily AI usage limit reached; indexing paused until tomorrow", "AI_BUDGET_EXCEEDED"
+        ) from exc
     except Exception as exc:  # noqa: BLE001
         logger.error("embedding_error", extra={"error_type": type(exc).__name__})
         raise ApiError(502, "Embedding service failed", "UPSTREAM_ERROR") from exc

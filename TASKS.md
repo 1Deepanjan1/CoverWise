@@ -68,5 +68,11 @@ Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` bl
 - [x] M4 frontend: Ask CoverWise drawer + Admin › Knowledge base — 38 Vitest tests, browser-checked
 - [x] Isolated pgvector test stack for the VM (`docker-compose.ai-test.yml`, validated with `docker compose config`)
 - [x] pgvector integration tests on the Azure VM: 23 passed (PostgreSQL 16.16, pgvector 0.8.7, HNSW + full-text indexes verified, test resources cleaned up, 11 live containers unaffected, site HTTP 200) — 2026-12-02
-- [ ] Create Azure OpenAI resource + deployments in South India (manual, needs approval) and run eval with real models
+- [x] Azure read-only checks: Pay-As-You-Go, Microsoft.CognitiveServices registered, no location policy on Demo, both models in South India (Global + Data Zone), prices verified; quota to be read in the deploy dialog
+- [x] Azure setup plan approved (chat Global Standard, embeddings Data Zone Standard, Standard pay-per-token only)
+- [x] Step 1: offline cost guards (daily cap with reserve/reconcile, retry and concurrency accounting, output cap, reasoning effort, usage ledger + `ai-usage.ps1`) — 15 + 2 tests
+- [ ] Step 2: create empty Azure OpenAI resource in Demo / South India (manual, guided)
+- [ ] Step 3: read quota in deploy dialog, deploy both models with low TPM (manual, guided)
+- [ ] Step 4: tag-filtered $5 budget alert (manual, if permitted)
+- [ ] Step 5: local `.env` only → connectivity check → re-index → evaluation (real models)
 - [ ] Commit/merge/push decisions (awaiting approval)

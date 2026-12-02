@@ -85,6 +85,17 @@ Rules: never skip/xfail a failing test, never weaken a security check to get gre
 | `scripts\ai-eval.ps1 [-K 6]` | Retrieval evaluation on `tests\ai_eval\golden_questions.jsonl` (67 scored questions + 1 access-control probe): hit@1, recall@k, MRR, fact coverage, access leaks → `logs\ai-eval-retrieval.json`; exits 1 if recall@6 < 0.90 or any leak |
 | `scripts\knowledge\generate_policy_documents.py` | Regenerates the PDFs (printed with local Edge) and the golden set from the catalog seed data |
 
+| `scripts\check-azure-openai.ps1` | Two tiny Azure calls to verify endpoint, key, API version and deployments; never prints the key |
+| `scripts\ai-usage.ps1` | Today's token usage, estimated USD cost, remaining daily budget and active guards |
+
+**Azure cost guards** (`coverwise_ai/usage.py`, 15 offline tests):
+- **Daily cap:** `AI_DAILY_TOKEN_LIMIT=100000` (default), the worst case being about $0.45/day at the chat output price.
+- **Reserve, then reconcile:** each attempt reserves its worst-case tokens atomically in `data/ai-usage.db`. The ledger is shared by rag-service and document-service, so concurrent requests can't slip past the cap.
+- **Retries:** a rate-limited (429) attempt costs 0; timeouts and 5xx are charged their input estimate. There is 1 retry, and it reserves budget again.
+- **Abandoned streams:** charged their full reservation.
+- **Per-call limits:** 2 concurrent calls per process, 500 completion tokens, reasoning effort `low`.
+- **When the cap is reached:** the API returns `429 AI_BUDGET_EXCEEDED` and makes no Azure call.
+
 **Local loop (offline, `AI_PROVIDER=fake`):** `test.ps1` → `stop.ps1; start.ps1` → `seed-knowledge.ps1` → `e2e.ps1` → `ai-eval.ps1`.
 
 **pgvector integration on the Azure VM (isolated, does not touch the live stack):**

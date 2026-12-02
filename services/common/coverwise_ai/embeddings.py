@@ -8,6 +8,7 @@ from typing import Protocol
 import numpy as np
 
 from . import settings
+from .usage import Usage, estimate_tokens, guarded_call
 
 _WORD = re.compile(r"[a-z0-9]+")
 STOPWORDS = frozenset(
@@ -63,22 +64,40 @@ class FakeEmbeddingModel:
 
 
 class AzureEmbeddingModel:
-    """Azure OpenAI embeddings (text-embedding-3-small by default), batched."""
+    """Azure OpenAI embeddings (text-embedding-3-small by default), batched, under the daily token budget."""
 
     dim = settings.EMBEDDING_DIM
     BATCH = 64
 
-    def __init__(self) -> None:
-        from openai import AzureOpenAI
+    def __init__(self, client=None, deployment: str | None = None, budget=None) -> None:
+        if client is None:
+            from openai import AzureOpenAI
 
-        s = settings.azure_settings()
-        self._client = AzureOpenAI(api_key=s["api_key"], azure_endpoint=s["endpoint"], api_version=s["api_version"])
-        self._deployment = s["embedding_deployment"]
+            s = settings.azure_settings()
+            # max_retries=0: retries are done by guarded_call so every attempt is counted against the budget.
+            client = AzureOpenAI(
+                api_key=s["api_key"],
+                azure_endpoint=s["endpoint"],
+                api_version=s["api_version"],
+                max_retries=0,
+                timeout=60,
+            )
+            deployment = deployment or s["embedding_deployment"]
+        self._client = client
+        self._deployment = deployment
+        self._budget = budget
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         for i in range(0, len(texts), self.BATCH):
-            resp = self._client.embeddings.create(model=self._deployment, input=texts[i : i + self.BATCH])
+            batch = texts[i : i + self.BATCH]
+            resp = guarded_call(
+                sum(estimate_tokens(t) for t in batch),
+                lambda batch=batch: self._client.embeddings.create(model=self._deployment, input=batch),
+                lambda r: Usage(embedding_tokens=getattr(r.usage, "prompt_tokens", 0) or 0),
+                budget=self._budget,
+                kind="embedding",
+            )
             vectors.extend(item.embedding for item in sorted(resp.data, key=lambda d: d.index))
         return vectors
 

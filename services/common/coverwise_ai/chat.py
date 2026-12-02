@@ -8,6 +8,7 @@ from typing import Protocol
 from . import settings
 from .embeddings import tokenize
 from .prompts import CONDENSE_MARKER, NO_ANSWER
+from .usage import Usage, estimate_messages, guarded_call, reserved_call
 
 Message = dict[str, str]
 _DOC = re.compile(r'<document index="(\d+)"[^>]*>(.*?)</document>', re.S)
@@ -54,29 +55,70 @@ class FakeChatModel:
             yield word if i == 0 else " " + word
 
 
+def _usage_from(raw) -> Usage:
+    if raw is None:
+        return Usage()
+    details = getattr(raw, "prompt_tokens_details", None)
+    return Usage(
+        prompt_tokens=getattr(raw, "prompt_tokens", 0) or 0,
+        cached_tokens=(getattr(details, "cached_tokens", 0) or 0) if details else 0,
+        completion_tokens=getattr(raw, "completion_tokens", 0) or 0,
+    )
+
+
 class AzureChatModel:
-    """Azure OpenAI chat completions (e.g. gpt-5.4-mini); deployment name comes from config."""
+    """Azure OpenAI chat completions (e.g. gpt-5.4-mini) under the daily token budget.
 
-    def __init__(self) -> None:
-        from openai import AzureOpenAI
+    Output is capped by AI_MAX_COMPLETION_TOKENS (answer + hidden reasoning) and reasoning effort is
+    set by AZURE_OPENAI_REASONING_EFFORT (default "low") to keep cost and latency down.
+    """
 
-        s = settings.azure_settings()
-        self._client = AzureOpenAI(api_key=s["api_key"], azure_endpoint=s["endpoint"], api_version=s["api_version"])
-        self._deployment = s["chat_deployment"]
+    def __init__(self, client=None, deployment: str | None = None, budget=None) -> None:
+        if client is None:
+            from openai import AzureOpenAI
+
+            s = settings.azure_settings()
+            client = AzureOpenAI(
+                api_key=s["api_key"],
+                azure_endpoint=s["endpoint"],
+                api_version=s["api_version"],
+                max_retries=0,
+                timeout=60,
+            )
+            deployment = deployment or s["chat_deployment"]
+        self._client = client
+        self._deployment = deployment
+        self._budget = budget
+
+    def _params(self, messages: list[Message], max_tokens: int) -> tuple[dict, int, int]:
+        cap = min(max_tokens, settings.max_completion_tokens())
+        params = {"model": self._deployment, "messages": messages, "max_completion_tokens": cap}
+        effort = settings.reasoning_effort()
+        if effort:
+            params["reasoning_effort"] = effort
+        input_estimate = estimate_messages(messages)
+        return params, input_estimate, input_estimate + cap
 
     def complete(self, messages: list[Message], max_tokens: int = 700) -> str:
-        resp = self._client.chat.completions.create(
-            model=self._deployment, messages=messages, max_completion_tokens=max_tokens
+        params, _, estimate = self._params(messages, max_tokens)
+        resp = guarded_call(
+            estimate,
+            lambda: self._client.chat.completions.create(**params),
+            lambda r: _usage_from(getattr(r, "usage", None)),
+            budget=self._budget,
+            kind="chat",
         )
         return (resp.choices[0].message.content or "").strip()
 
     def stream(self, messages: list[Message], max_tokens: int = 700) -> Iterator[str]:
-        stream = self._client.chat.completions.create(
-            model=self._deployment, messages=messages, max_completion_tokens=max_tokens, stream=True
-        )
-        for chunk in stream:
-            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                yield chunk.choices[0].delta.content
+        params, input_estimate, estimate = self._params(messages, max_tokens)
+        with reserved_call(estimate, input_estimate, budget=self._budget) as rc:
+            stream = self._client.chat.completions.create(**params, stream=True, stream_options={"include_usage": True})
+            for chunk in stream:
+                if getattr(chunk, "usage", None):
+                    rc.usage = _usage_from(chunk.usage)
+                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
 
 
 @lru_cache(maxsize=1)

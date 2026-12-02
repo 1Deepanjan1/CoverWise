@@ -22,6 +22,7 @@ from coverwise_ai.prompts import (
     build_condense_messages,
     build_rag_messages,
 )
+from coverwise_ai.usage import BudgetExceeded
 from coverwise_common.errors import ApiError
 from coverwise_common.security import CurrentUser
 
@@ -35,6 +36,12 @@ logger = logging.getLogger("rag.assistant")
 # contained personal data or depends on earlier turns, so one customer's details can't reach another.
 answer_cache = TTLCache(maxsize=1000, ttl_seconds=24 * 3600)
 UNAVAILABLE_TEXT = "The assistant is temporarily unavailable. Please try again in a moment."
+BUDGET_TEXT = "The assistant has reached today's usage limit. Please try again tomorrow."
+
+
+def budget_error() -> ApiError:
+    """429 returned when the daily AI token cap (AI_DAILY_TOKEN_LIMIT) would be exceeded."""
+    return ApiError(429, BUDGET_TEXT, "AI_BUDGET_EXCEEDED")
 
 
 @dataclass
@@ -189,6 +196,8 @@ def answer(prep: Prepared, user: CurrentUser) -> dict:
         t = time.perf_counter()
         try:
             raw = get_chat_model().complete(prep.messages)
+        except BudgetExceeded as exc:
+            raise budget_error() from exc
         except Exception as exc:  # noqa: BLE001 - provider errors must not leak details
             logger.error("model_error", extra={"error_type": type(exc).__name__})
             raise ApiError(503, UNAVAILABLE_TEXT, "MODEL_UNAVAILABLE") from exc
@@ -216,6 +225,9 @@ def stream_answer(prep: Prepared, user: CurrentUser) -> Iterator[str]:
         for token in get_chat_model().stream(prep.messages):
             parts.append(token)
             yield _sse("token", {"text": token})
+    except BudgetExceeded:
+        yield _sse("error", {"code": "AI_BUDGET_EXCEEDED", "message": BUDGET_TEXT})
+        return
     except Exception as exc:  # noqa: BLE001
         logger.error("model_error", extra={"error_type": type(exc).__name__})
         yield _sse("error", {"code": "MODEL_UNAVAILABLE", "message": UNAVAILABLE_TEXT})

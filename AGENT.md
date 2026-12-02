@@ -102,4 +102,10 @@ Plan → Implement → Execute → Test → Observe (logs in `logs/`) → Fix �
 - Never log prompts, answers or document text, only ids, counts and timings.
 - Deployment names, endpoints and keys come from the environment; never hardcode them.
 
+**Azure cost guards (mandatory):**
+- Azure calls go only through `AzureChatModel` / `AzureEmbeddingModel`, which use `coverwise_ai.usage`. Every attempt reserves its worst-case tokens against `AI_DAILY_TOKEN_LIMIT` in a SQLite ledger shared by all local services, then records the real usage.
+- Concurrency is capped per process, SDK retries are off, and our own retry re-reserves budget.
+- Don't raise the limits or add Provisioned (PTU), Batch or other paid Azure services without explicit approval. The subscription is a shared training subscription.
+- Only fictional data may be sent to Azure OpenAI.
+
 **AI test commands:** `scripts\test.ps1` (includes `services/common` tests), `scripts\seed-knowledge.ps1`, `scripts\ai-eval.ps1` (fails if recall@6 < 0.90 or any access leak). pgvector integration: see HARNESS.md §7.
