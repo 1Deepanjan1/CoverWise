@@ -1,0 +1,701 @@
+<title>CoverWise Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: layered top-to-bottom blueprint (users → frontend → gateway → services → data),
+   then deployment, then two grid-based sequence diagrams. Colours follow the CoverWise app tokens. */
+:root {
+  --bg: #f3f6fb;
+  --surface: #ffffff;
+  --surface-2: #eef2f9;
+  --border: #d9e0ec;
+  --fg: #16203a;
+  --muted: #56617a;
+  --heading: #0c1a3a;
+
+  --client: #0b3d91;      /* people + React frontend (CoverWise primary) */
+  --client-bg: #e7eefb;
+  --gw: #6d28d9;          /* API gateway */
+  --gw-bg: #f1eafe;
+  --svc: #0d8a80;         /* FastAPI services (CoverWise accent) */
+  --svc-bg: #e3f5f2;
+  --data: #a15c07;        /* databases */
+  --data-bg: #fdf2df;
+  --notify: #be185d;      /* notifications */
+  --notify-bg: #fde8f1;
+  --resp: #7a849b;        /* responses */
+  --ok: #15803d;
+  --ok-bg: #e5f5ea;
+  --warn: #b42318;
+  --warn-bg: #fdecea;
+
+  --f-display: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+  --f-body: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+  --f-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --radius: 12px;
+  --shadow: 0 1px 2px rgba(12, 26, 58, .06), 0 4px 14px rgba(12, 26, 58, .06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1424; --surface: #141d31; --surface-2: #1a2540; --border: #2a3654;
+    --fg: #dbe3f4; --muted: #9aa6c2; --heading: #f1f5ff;
+    --client: #8fb2ff; --client-bg: #18264a;
+    --gw: #c4a6ff; --gw-bg: #2a1d4a;
+    --svc: #4fd1c5; --svc-bg: #10302f;
+    --data: #f5b955; --data-bg: #33260f;
+    --notify: #f78fbd; --notify-bg: #3a1528;
+    --resp: #8f9ab3; --ok: #5ad48a; --ok-bg: #12301f; --warn: #ff8a80; --warn-bg: #3a1714;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1424; --surface: #141d31; --surface-2: #1a2540; --border: #2a3654;
+  --fg: #dbe3f4; --muted: #9aa6c2; --heading: #f1f5ff;
+  --client: #8fb2ff; --client-bg: #18264a;
+  --gw: #c4a6ff; --gw-bg: #2a1d4a;
+  --svc: #4fd1c5; --svc-bg: #10302f;
+  --data: #f5b955; --data-bg: #33260f;
+  --notify: #f78fbd; --notify-bg: #3a1528;
+  --resp: #8f9ab3; --ok: #5ad48a; --ok-bg: #12301f; --warn: #ff8a80; --warn-bg: #3a1714;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 32px 64px; }
+h1, h2, h3 { font-family: var(--f-display); color: var(--heading); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); letter-spacing: -.02em; }
+h2 { font-size: 1.55rem; letter-spacing: -.01em; }
+h3 { font-size: 1.05rem; }
+p { margin: 0; }
+code, .mono { font-family: var(--f-mono); font-size: .84em; }
+.muted { color: var(--muted); }
+.eyebrow { font-size: .72rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+
+/* header */
+header.top { display: grid; gap: 14px; margin-bottom: 28px; }
+header.top .lead { max-width: 72ch; color: var(--muted); }
+nav.jump { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+nav.jump a { text-decoration: none; color: var(--fg); background: var(--surface); border: 1px solid var(--border); padding: 6px 12px; border-radius: 999px; font-size: .86rem; font-weight: 500; }
+nav.jump a:hover, nav.jump a:focus-visible { border-color: var(--client); color: var(--client); outline: none; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); font-size: .82rem; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 2px solid; }
+.sw.client { background: var(--client-bg); border-color: var(--client); }
+.sw.gw { background: var(--gw-bg); border-color: var(--gw); }
+.sw.svc { background: var(--svc-bg); border-color: var(--svc); }
+.sw.data { background: var(--data-bg); border-color: var(--data); }
+.sw.notify { background: var(--notify-bg); border-color: var(--notify); }
+.ln { width: 26px; height: 0; border-top: 2px solid; display: inline-block; }
+.ln.req { border-color: var(--client); }
+.ln.int { border-color: var(--svc); }
+.ln.resp { border-color: var(--resp); border-top-style: dashed; }
+.ln.ntf { border-color: var(--notify); border-top-style: dashed; }
+
+section.block { margin-top: 44px; display: grid; gap: 16px; }
+.section-head { display: grid; gap: 6px; }
+.section-head p { max-width: 80ch; color: var(--muted); }
+
+/* ---------- architecture layers ---------- */
+.diagram { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; box-shadow: var(--shadow); display: grid; gap: 0; }
+.layer { display: grid; grid-template-columns: 150px 1fr; gap: 18px; align-items: stretch; }
+.layer-label { display: grid; align-content: center; gap: 2px; padding-right: 6px; border-right: 2px solid var(--border); }
+.layer-label b { font-family: var(--f-display); font-size: .95rem; color: var(--heading); }
+.layer-label small { color: var(--muted); font-size: .76rem; }
+.connector { display: grid; grid-template-columns: 150px 1fr; gap: 18px; }
+.connector .pipe { display: flex; align-items: center; gap: 10px; padding: 6px 0 6px 22px; position: relative; font-size: .78rem; color: var(--muted); min-height: 46px; }
+.connector .pipe::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; border-left: 2px solid var(--client); }
+.connector .pipe::after { content: ""; position: absolute; left: 3px; bottom: 0; border: 6px solid transparent; border-top-color: var(--client); border-bottom: 0; }
+.connector.int .pipe::before { border-left-color: var(--svc); }
+.connector.int .pipe::after { border-top-color: var(--svc); }
+.connector.db .pipe::before { border-left-color: var(--data); border-left-style: dashed; }
+.connector.db .pipe::after { border-top-color: var(--data); }
+.tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: .74rem; font-weight: 600; border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); white-space: nowrap; }
+.pipe .tag { font-weight: 500; }
+
+.node { border: 2px solid; border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 6px; min-width: 0; }
+.node.client { border-color: var(--client); background: var(--client-bg); }
+.node.gw { border-color: var(--gw); background: var(--gw-bg); }
+.node.svc { border-color: var(--svc); background: var(--surface); }
+.node.data { border-color: var(--data); background: var(--data-bg); }
+.node h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.port { font-family: var(--f-mono); font-size: .76rem; font-weight: 500; padding: 1px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); color: var(--fg); }
+.node ul { margin: 0; padding-left: 18px; font-size: .84rem; }
+.node li { margin: 2px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.users { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.user .who { display: flex; align-items: center; gap: 10px; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--client); color: var(--surface); font-family: var(--f-display); font-weight: 700; flex: none; }
+.user p { font-size: .84rem; color: var(--muted); }
+
+.fe-grid { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 12px; }
+.fe-grid > div { min-width: 0; }
+.gw-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.gw-grid div { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: .8rem; min-width: 0; }
+.gw-grid b { display: block; font-size: .82rem; color: var(--gw); }
+.route-map { font-family: var(--f-mono); font-size: .74rem; color: var(--muted); }
+
+.svc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.svc-card { display: grid; grid-template-rows: auto auto 1fr auto; gap: 8px; border: 2px solid var(--svc); border-radius: var(--radius); background: var(--surface); overflow: hidden; min-width: 0; }
+.svc-card header { background: var(--svc-bg); padding: 10px 12px; display: grid; gap: 2px; }
+.svc-card header .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.svc-card h3 { font-size: .98rem; }
+.svc-card .prefix { font-family: var(--f-mono); font-size: .72rem; color: var(--svc); }
+.svc-card .resp { padding: 0 12px; font-size: .82rem; }
+.svc-card ul { margin: 0; padding: 0 12px 0 28px; font-size: .79rem; color: var(--muted); }
+.svc-card .db { margin: 4px 12px 12px; border: 1.5px dashed var(--data); background: var(--data-bg); border-radius: 8px; padding: 7px 9px; display: grid; gap: 1px; font-size: .74rem; }
+.svc-card .db b { color: var(--data); font-size: .76rem; display: flex; align-items: center; gap: 6px; }
+.svc-card .db .mono { color: var(--fg); }
+.cyl { width: 12px; height: 14px; border: 2px solid var(--data); border-radius: 6px / 3px; flex: none; }
+
+.shared { margin-top: 12px; border: 1.5px solid var(--border); background: var(--surface-2); border-radius: 10px; padding: 10px 12px; font-size: .8rem; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.shared b { font-family: var(--f-display); color: var(--heading); }
+
+/* ---------- internal calls + auth ---------- */
+.two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; box-shadow: var(--shadow); display: grid; gap: 12px; align-content: start; min-width: 0; }
+.calls { display: grid; gap: 8px; }
+.call { display: grid; grid-template-columns: 96px 40px 108px minmax(0, 1fr); align-items: center; gap: 8px; font-size: .82rem; }
+.pill { padding: 3px 8px; border-radius: 6px; font-weight: 600; font-size: .78rem; text-align: center; border: 1.5px solid var(--svc); background: var(--svc-bg); color: var(--heading); }
+.pill.n { border-color: var(--notify); background: var(--notify-bg); }
+.arrow { height: 0; border-top: 2px solid var(--svc); position: relative; }
+.arrow::after { content: ""; position: absolute; right: -2px; top: -6px; border: 5px solid transparent; border-left: 7px solid var(--svc); }
+.arrow.n { border-top: 2px dashed var(--notify); }
+.arrow.n::after { border-left-color: var(--notify); }
+.call code { color: var(--muted); overflow-wrap: anywhere; }
+.note { font-size: .8rem; color: var(--muted); border-left: 3px solid var(--border); padding-left: 10px; }
+
+.steps { display: grid; gap: 10px; counter-reset: step; }
+.step { display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start; }
+.step::before { counter-increment: step; content: counter(step); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-family: var(--f-display); font-weight: 700; font-size: .82rem; background: var(--gw-bg); color: var(--gw); border: 1.5px solid var(--gw); }
+.step b { font-size: .88rem; color: var(--heading); }
+.step p { font-size: .8rem; color: var(--muted); }
+.codes { display: flex; flex-wrap: wrap; gap: 6px; }
+.code-chip { font-family: var(--f-mono); font-size: .74rem; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); }
+.code-chip.r { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
+
+/* ---------- deployment ---------- */
+.deploy { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.dep { background: var(--surface); border: 2px solid var(--border); border-radius: 16px; padding: 18px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+.dep.now { border-color: var(--ok); }
+.dep.next { border-style: dashed; border-color: var(--gw); }
+.status { justify-self: start; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; }
+.dep.now .status { color: var(--ok); background: var(--ok-bg); }
+.dep.next .status { color: var(--gw); background: var(--gw-bg); }
+.host { border: 1.5px solid var(--border); border-radius: 12px; padding: 12px; display: grid; gap: 10px; background: var(--surface-2); }
+.host .cap { font-size: .74rem; font-weight: 600; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
+.procs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.proc { font-size: .74rem; border-radius: 7px; padding: 5px 7px; border: 1.5px solid var(--svc); background: var(--surface); display: grid; gap: 1px; min-width: 0; }
+.proc.gw { border-color: var(--gw); }
+.proc.fe { border-color: var(--client); }
+.proc.db { border-color: var(--data); border-style: dashed; background: var(--data-bg); }
+.proc b { font-size: .76rem; color: var(--heading); overflow-wrap: anywhere; }
+.proc span { font-family: var(--f-mono); font-size: .7rem; color: var(--muted); overflow-wrap: anywhere; }
+.dep ul { margin: 0; padding-left: 18px; font-size: .82rem; }
+.dep li { margin: 3px 0; }
+.blocker { font-size: .8rem; background: var(--warn-bg); color: var(--fg); border: 1px solid var(--warn); border-radius: 10px; padding: 8px 10px; }
+.blocker b { color: var(--warn); }
+
+/* ---------- sequence diagrams ---------- */
+.seq-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow); }
+.seq { --n: 7; min-width: 980px; padding: 0 0 18px; position: relative; }
+.seq-head { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 0; position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 16px 8px 12px; border-bottom: 1px solid var(--border); }
+.actor { margin: 0 6px; border: 2px solid; border-radius: 10px; padding: 7px 6px; text-align: center; display: grid; gap: 1px; }
+.actor b { font-family: var(--f-display); font-size: .86rem; color: var(--heading); }
+.actor span { font-family: var(--f-mono); font-size: .68rem; color: var(--muted); }
+.actor.client { border-color: var(--client); background: var(--client-bg); }
+.actor.gw { border-color: var(--gw); background: var(--gw-bg); }
+.actor.svc { border-color: var(--svc); background: var(--svc-bg); }
+.actor.notify { border-color: var(--notify); background: var(--notify-bg); }
+.seq-body { position: relative; padding: 0 8px; }
+.lifelines { position: absolute; inset: 0 8px; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); pointer-events: none; }
+.lifelines div { border-right: 0; position: relative; }
+.lifelines div::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1.5px dashed var(--border); }
+.msg { position: relative; height: 42px; }
+.msg .line { position: absolute; top: 28px; height: 0; border-top: 2px solid var(--client); }
+.msg .line::after { content: ""; position: absolute; top: -6px; border: 5px solid transparent; }
+.msg.r2l .line::after { left: -3px; border-right: 8px solid var(--client); border-left: 0; }
+.msg.l2r .line::after { right: -3px; border-left: 8px solid var(--client); border-right: 0; }
+.msg .lbl { position: absolute; top: 4px; font-size: .74rem; line-height: 1.25; white-space: nowrap; padding: 0 4px; background: var(--surface); border-radius: 4px; transform: translateX(-50%); color: var(--fg); }
+.msg .lbl code { font-size: .92em; }
+.msg.int .line { border-top-color: var(--svc); }
+.msg.int.l2r .line::after { border-left-color: var(--svc); }
+.msg.int.r2l .line::after { border-right-color: var(--svc); }
+.msg.resp .line { border-top: 2px dashed var(--resp); }
+.msg.resp.l2r .line::after { border-left-color: var(--resp); }
+.msg.resp.r2l .line::after { border-right-color: var(--resp); }
+.msg.resp .lbl { color: var(--muted); }
+.msg.ntf .line { border-top: 2px dashed var(--notify); }
+.msg.ntf.l2r .line::after { border-left-color: var(--notify); }
+.msg.ntf.r2l .line::after { border-right-color: var(--notify); }
+.msg.ntf .lbl { color: var(--notify); }
+.num { display: inline-grid; place-items: center; min-width: 17px; height: 17px; border-radius: 50%; font-size: .64rem; font-weight: 700; background: var(--surface-2); color: var(--muted); margin-right: 4px; border: 1px solid var(--border); font-family: var(--f-body); }
+.self { position: relative; padding: 4px 0; }
+.self .box { position: relative; transform: translateX(-50%); width: max-content; max-width: 30%; font-size: .74rem; line-height: 1.35; padding: 6px 9px; border-radius: 8px; border: 1.5px solid var(--svc); background: var(--svc-bg); color: var(--fg); }
+.self.gw .box { border-color: var(--gw); background: var(--gw-bg); }
+.self.data .box { border-color: var(--data); background: var(--data-bg); }
+.self.data .box::before { content: "DB  "; font-weight: 700; color: var(--data); font-size: .66rem; letter-spacing: .06em; }
+.phase { position: relative; z-index: 1; margin: 14px 0 4px; display: flex; align-items: center; gap: 10px; }
+.phase span { font-family: var(--f-display); font-weight: 600; font-size: .8rem; letter-spacing: .04em; color: var(--heading); background: var(--surface); padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; }
+.phase::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.alt { position: relative; z-index: 1; margin: 8px 6px; border: 1.5px dashed var(--warn); border-radius: 10px; padding: 8px 12px; font-size: .78rem; background: var(--warn-bg); display: grid; gap: 2px; }
+.alt b { color: var(--warn); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
+.alt.okish { border-color: var(--ok); background: var(--ok-bg); }
+.alt.okish b { color: var(--ok); }
+.seq-key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .78rem; color: var(--muted); }
+.seq-key span { display: inline-flex; align-items: center; gap: 6px; }
+
+footer { margin-top: 48px; font-size: .8rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+
+@media (max-width: 1080px) {
+  .svc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .two, .deploy { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .layer, .connector { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .layer-label { border-right: 0; border-bottom: 2px solid var(--border); padding-bottom: 6px; }
+  .connector .layer-spacer { display: none; }
+  .users, .fe-grid, .svc-grid, .gw-grid { grid-template-columns: minmax(0, 1fr); }
+  .call { grid-template-columns: 84px 28px 96px; }
+  .call code { grid-column: 1 / -1; padding-left: 4px; }
+  .diagram { padding: 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  nav.jump a { transition: border-color .15s, color .15s; }
+}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="eyebrow">CoverWise Insurance Marketplace · System design</div>
+    <h1>CoverWise Architecture</h1>
+    <p class="lead">How the implemented application is put together: a React/Vite frontend talks only to a FastAPI API Gateway, which routes to eight independently runnable FastAPI microservices. Each service owns its own database. Everything shown here matches the code in this repository.</p>
+    <nav class="jump" aria-label="Sections">
+      <a href="#architecture">System architecture</a>
+      <a href="#communication">Service calls &amp; auth</a>
+      <a href="#deployment">SQLite now, PostgreSQL next</a>
+      <a href="#purchase">Sequence 1 · Quote to activation</a>
+      <a href="#claims">Sequence 2 · Claim to notification</a>
+    </nav>
+    <div class="legend" aria-label="Colour key">
+      <span><i class="sw client"></i>Users &amp; frontend</span>
+      <span><i class="sw gw"></i>API Gateway</span>
+      <span><i class="sw svc"></i>FastAPI microservice</span>
+      <span><i class="sw data"></i>Service-owned database</span>
+      <span><i class="sw notify"></i>Notifications</span>
+      <span><i class="ln req"></i>Public request (Bearer JWT)</span>
+      <span><i class="ln int"></i>Internal call (X-Internal-Token)</span>
+      <span><i class="ln ntf"></i>Best-effort notification</span>
+      <span><i class="ln resp"></i>Response</span>
+    </div>
+  </header>
+
+  <!-- ============ ARCHITECTURE ============ -->
+  <section class="block" id="architecture">
+    <div class="section-head">
+      <div class="eyebrow">Diagram 1</div>
+      <h2>System architecture</h2>
+      <p>Top to bottom: who uses the system, the single-page app, the gateway that every browser request passes through, the eight services with their ports and responsibilities, and the database each one owns.</p>
+    </div>
+
+    <div class="diagram">
+      <!-- users -->
+      <div class="layer">
+        <div class="layer-label"><b>Users</b><small>Two roles in the JWT</small></div>
+        <div class="users">
+          <div class="node client user">
+            <div class="who"><span class="avatar" aria-hidden="true">C</span><h3>Customer <span class="tag">role: customer</span></h3></div>
+            <p>Registers, browses &amp; compares plans, gets quotes, buys with a simulated card, files and tracks claims, reads notifications.</p>
+          </div>
+          <div class="node client user">
+            <div class="who"><span class="avatar" aria-hidden="true">A</span><h3>Administrator <span class="tag">role: admin</span></h3></div>
+            <p>Manages plans (create, edit, deactivate), reviews claims, views all users, policies and payments on the admin dashboard.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="connector"><div class="layer-spacer"></div><div class="pipe">Browser · <span class="tag">http://localhost:5173</span></div></div>
+
+      <!-- frontend -->
+      <div class="layer">
+        <div class="layer-label"><b>Frontend</b><small>Single-page app</small></div>
+        <div class="node client">
+          <h3>React 18 + Vite <span class="port">:5173</span></h3>
+          <div class="fe-grid">
+            <div>
+              <div class="eyebrow">Pages (React Router)</div>
+              <ul>
+                <li>Landing, Login, Register, Profile</li>
+                <li>Plans, Plan detail, Compare, Quote</li>
+                <li>Checkout, Dashboard, Claims, Notifications</li>
+                <li>Admin (plans, claims review, policies, payments)</li>
+              </ul>
+            </div>
+            <div>
+              <div class="eyebrow">State</div>
+              <ul>
+                <li><code>AuthContext</code>: JWT + user in <code>sessionStorage</code></li>
+                <li><code>CompareContext</code>: up to 3 plans</li>
+                <li>Unread count polled every 30 s</li>
+              </ul>
+            </div>
+            <div>
+              <div class="eyebrow">API access</div>
+              <ul>
+                <li><code>api/client.js</code> is the only <code>fetch</code> caller</li>
+                <li>Base URL <code>VITE_API_URL</code></li>
+                <li>401 → clear session, go to login</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="connector"><div class="layer-spacer"></div><div class="pipe">REST <span class="tag"><code>/api/*</code></span> <span class="tag">Authorization: Bearer &lt;JWT&gt;</span> <span class="tag">Idempotency-Key on payments</span></div></div>
+
+      <!-- gateway -->
+      <div class="layer">
+        <div class="layer-label"><b>Edge</b><small>Single entry point</small></div>
+        <div class="node gw">
+          <h3>API Gateway <span class="port">:8000</span> <span class="tag">FastAPI + httpx (async)</span></h3>
+          <div class="gw-grid">
+            <div><b>CORS</b>Only origins in <code>CORS_ORIGINS</code> (localhost:5173)</div>
+            <div><b>JWT pre-check</b>Verifies signature &amp; expiry; public: login, register, catalog reads, compare</div>
+            <div><b>Routing</b>Strips <code>/api</code>, forwards to the owning service</div>
+            <div><b>Protection</b>Any <code>/internal</code> path → 404; 1 MB body limit; <code>X-Request-ID</code></div>
+          </div>
+          <p class="route-map">auth→8001 · customers→8002 · catalog→8003 · quotes→8004 · policies→8005 · payments→8006 · claims→8007 · notifications→8008 · GET /health/services aggregates all</p>
+        </div>
+      </div>
+
+      <div class="connector"><div class="layer-spacer"></div><div class="pipe">Forwards JWT + request id · every service re-verifies the token, role and ownership</div></div>
+
+      <!-- services -->
+      <div class="layer">
+        <div class="layer-label"><b>Services</b><small>8 × FastAPI · Uvicorn</small></div>
+        <div>
+          <div class="svc-grid" id="svc-grid"></div>
+          <div class="shared">
+            <b>services/common · coverwise_common</b>
+            <span class="tag">config (env)</span><span class="tag">SQLAlchemy Database</span><span class="tag">JWT + RBAC deps</span><span class="tag">X-Internal-Token guard</span><span class="tag">JSON logging</span><span class="tag">error envelope</span><span class="tag">pooled httpx client</span><span class="tag">GET /health</span>
+            <span class="muted">Infrastructure only, no business logic</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ COMMUNICATION + AUTH ============ -->
+  <section class="block" id="communication">
+    <div class="section-head">
+      <div class="eyebrow">Diagram 2</div>
+      <h2>Service-to-service calls and authentication</h2>
+      <p>Services never read each other's databases. When one needs another's data it calls a REST endpoint over the shared pooled httpx client (5 s timeout). Internal endpoints live under <code>/internal/*</code> and require <code>X-Internal-Token</code>.</p>
+    </div>
+    <div class="two">
+      <div class="panel">
+        <h3>Every inter-service call in the code</h3>
+        <div class="calls" id="calls"></div>
+        <p class="note">Notifications are best-effort: if notification-service is down, the business action still succeeds and a warning is logged. Required lookups map failures to <code>503 SERVICE_UNAVAILABLE</code> or <code>502 UPSTREAM_ERROR</code>.</p>
+      </div>
+      <div class="panel">
+        <h3>Authentication &amp; authorization flow</h3>
+        <div class="steps">
+          <div class="step"><div><b>Register / log in</b><p><code>POST /api/auth/login</code>; auth-service verifies the password against an <b>Argon2id</b> hash (pwdlib).</p></div></div>
+          <div class="step"><div><b>JWT issued</b><p>HS256, signed with <code>JWT_SECRET</code>; claims <code>sub</code>, <code>email</code>, <code>role</code>, <code>exp</code> (60 min).</p></div></div>
+          <div class="step"><div><b>Stored in the browser</b><p><code>sessionStorage</code>, sent as <code>Authorization: Bearer</code> by <code>api/client.js</code>.</p></div></div>
+          <div class="step"><div><b>Gateway check</b><p>Rejects missing, forged or expired tokens with 401 before any service is called.</p></div></div>
+          <div class="step"><div><b>Service check</b><p>Each service decodes the JWT again, applies <code>require_admin</code> for admin routes and filters customer data by <code>user_id</code>.</p></div></div>
+        </div>
+        <div class="codes" aria-label="Status codes">
+          <span class="code-chip r">401 no / bad / expired token</span>
+          <span class="code-chip r">403 customer on admin route</span>
+          <span class="code-chip r">404 someone else's resource</span>
+          <span class="code-chip r">403 internal route without token</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DEPLOYMENT ============ -->
+  <section class="block" id="deployment">
+    <div class="section-head">
+      <div class="eyebrow">Diagram 3</div>
+      <h2>Current SQLite implementation and planned PostgreSQL / Docker architecture</h2>
+      <p>The same service code runs in both modes. Only environment variables change: <code>&lt;SERVICE&gt;_DATABASE_URL</code> and <code>&lt;SERVICE&gt;_SERVICE_URL</code>.</p>
+    </div>
+    <div class="deploy">
+      <div class="dep now">
+        <span class="status">Running now · native</span>
+        <h3>Uvicorn processes + one SQLite file per service</h3>
+        <div class="host">
+          <div class="cap">Windows host · started by scripts\start.ps1</div>
+          <div class="procs" id="procs-now"></div>
+        </div>
+        <ul>
+          <li>Each service opens only <code>data/&lt;service&gt;.db</code>, so database-per-service holds</li>
+          <li>Service URLs default to <code>http://127.0.0.1:800X</code></li>
+          <li>Tables via SQLAlchemy <code>create_all()</code>; idempotent seed (admin/demo users, 6 providers, 16 plans)</li>
+          <li>Logs in <code>logs\&lt;service&gt;.log</code>; <code>status.ps1</code>, <code>stop.ps1</code>, <code>test.ps1</code>, <code>e2e.ps1</code></li>
+        </ul>
+        <p class="blocker"><b>Why native:</b> Docker Desktop reports "Virtualization support not detected" on this machine, and no PostgreSQL admin credentials are available. The local PostgreSQL 16 on port 5432 is left untouched.</p>
+      </div>
+      <div class="dep next">
+        <span class="status">Planned · docker-compose.yml</span>
+        <h3>Containers + PostgreSQL 16 with a restricted role per service</h3>
+        <div class="host">
+          <div class="cap">Docker Compose network · health-check-gated startup</div>
+          <div class="procs" id="procs-next"></div>
+        </div>
+        <ul>
+          <li><code>postgres:16-alpine</code> exposed on host port <b>5433</b></li>
+          <li><code>scripts/db/init-db.sh</code> creates <code>coverwise_&lt;svc&gt;</code> owned by <code>cw_&lt;svc&gt;</code>; PUBLIC access revoked</li>
+          <li>URLs like <code>postgresql+psycopg://cw_auth:…@postgres:5432/coverwise_auth</code></li>
+          <li>Services reach each other by name, e.g. <code>http://policy-service:8005</code>; non-root images on <code>python:3.12-slim</code></li>
+        </ul>
+        <p class="note">Files are written and <code>docker compose config</code> validates; containers have not been run on this host.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SEQUENCE 1 ============ -->
+  <section class="block" id="purchase">
+    <div class="section-head">
+      <div class="eyebrow">Sequence diagram 1</div>
+      <h2>Quote, purchase, payment and policy activation</h2>
+      <p>From the quote form to an active policy. Two safeguards stop duplicates: one quote can create only one policy (UNIQUE <code>quote_id</code>), and payments are idempotent per request (<code>Idempotency-Key</code>) and per policy (only one SUCCESS payment).</p>
+    </div>
+    <div class="seq-key"><span><i class="ln req"></i>Request</span><span><i class="ln int"></i>Internal call</span><span><i class="ln ntf"></i>Notification</span><span><i class="ln resp"></i>Response</span><span><i class="sw svc"></i>Service logic</span><span><i class="sw data"></i>Database write</span></div>
+    <div class="seq-scroll"><div class="seq" id="seq1"></div></div>
+  </section>
+
+  <!-- ============ SEQUENCE 2 ============ -->
+  <section class="block" id="claims">
+    <div class="section-head">
+      <div class="eyebrow">Sequence diagram 2</div>
+      <h2>Claim submission, admin approval and customer notification</h2>
+      <p>A customer files a claim against an active policy, an administrator moves it through review, and every status change adds a timeline event and a notification.</p>
+    </div>
+    <div class="seq-key"><span><i class="ln req"></i>Request</span><span><i class="ln int"></i>Internal call</span><span><i class="ln ntf"></i>Notification</span><span><i class="ln resp"></i>Response</span><span><i class="sw svc"></i>Service logic</span><span><i class="sw data"></i>Database write</span></div>
+    <div class="seq-scroll"><div class="seq" id="seq2"></div></div>
+  </section>
+
+  <footer>
+    <span>Source: ARCHITECTURE.md and the implemented services, gateway and frontend in this repository</span>
+    <span>All providers, plans, customers and payments are fictional</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Allows `code` spans written with backticks inside data strings.
+  const fmt = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+
+  /* ---------- services ---------- */
+  const SERVICES = [
+    { name: 'auth-service', port: 8001, prefix: '/auth', what: 'Registration, login, JWT issuing and roles.',
+      items: ['Argon2id hashing (pwdlib)', 'Seeds admin + demo users from .env', '`/auth/me`, admin `/auth/users`'],
+      db: 'auth', tables: 'users' },
+    { name: 'customer-service', port: 8002, prefix: '/customers', what: 'Customer profiles and personal details.',
+      items: ['Own profile: `GET/PUT /customers/me`', 'Profile auto-created at registration', 'Admin list of customers'],
+      db: 'customer', tables: 'customers' },
+    { name: 'catalog-service', port: 8003, prefix: '/catalog', what: 'Providers, categories, plans, coverage and benefits.',
+      items: ['Public reads with filters &amp; sort', 'Admin create / update / deactivate', 'Seed: 6 providers, 4 categories, 16 plans'],
+      db: 'catalog', tables: 'providers, categories, plans' },
+    { name: 'quote-service', port: 8004, prefix: '/quotes', what: 'Premium estimation, quotes and plan comparison.',
+      items: ['Rating factors × base + 18% GST', 'Quotes valid 7 days', 'Compare 2–3 plans with highlights'],
+      db: 'quote', tables: 'quotes' },
+    { name: 'policy-service', port: 8005, prefix: '/policies', what: 'Policy purchase, activation, renewal and management.',
+      items: ['PENDING_PAYMENT → ACTIVE (idempotent)', 'UNIQUE quote_id stops duplicates', 'Cancel, renew, auto-expire'],
+      db: 'policy', tables: 'policies' },
+    { name: 'payment-service', port: 8006, prefix: '/payments', what: 'Simulated payments and transaction history.',
+      items: ['Test cards only; stores last 4 digits', 'Idempotency-Key + one SUCCESS per policy', 'Retry activation without re-charging'],
+      db: 'payment', tables: 'payments' },
+    { name: 'claims-service', port: 8007, prefix: '/claims', what: 'Claim submission, tracking, approval and rejection.',
+      items: ['Rules: active, owned, in term, ≤ sum insured', 'Status timeline (claim_events)', 'Admin review queue'],
+      db: 'claims', tables: 'claims, claim_events' },
+    { name: 'notification-service', port: 8008, prefix: '/notifications', what: 'In-app notifications for purchases, payments and claims.',
+      items: ['Created via `/internal/notifications`', 'List, unread count, mark read', 'No email/SMS (in-app only)'],
+      db: 'notification', tables: 'notifications' },
+  ];
+  document.getElementById('svc-grid').innerHTML = SERVICES.map((s) => `
+    <article class="svc-card">
+      <header>
+        <div class="row"><h3>${s.name}</h3><span class="port">:${s.port}</span></div>
+        <span class="prefix">${s.prefix}</span>
+      </header>
+      <p class="resp">${s.what}</p>
+      <ul>${s.items.map((i) => `<li>${fmt(i).replace('&amp;amp;', '&amp;')}</li>`).join('')}</ul>
+      <div class="db">
+        <b><i class="cyl" aria-hidden="true"></i>${s.tables}</b>
+        <span>Now: <span class="mono">data/${s.db}.db</span> (SQLite)</span>
+        <span>Planned: <span class="mono">coverwise_${s.db}</span> · role <span class="mono">cw_${s.db}</span></span>
+      </div>
+    </article>`).join('');
+
+  /* ---------- internal calls ---------- */
+  const CALLS = [
+    ['auth', 'customer', 'POST /internal/customers', 'create profile at registration'],
+    ['auth', 'notification', 'POST /internal/notifications', 'WELCOME', true],
+    ['quote', 'catalog', 'GET /catalog/plans/{id}', 'plan pricing data'],
+    ['policy', 'quote', 'GET /internal/quotes/{id}', 'owner, status, expiry'],
+    ['policy', 'quote', 'POST /internal/quotes/{id}/mark-used', ''],
+    ['policy', 'notification', 'POST /internal/notifications', 'POLICY_CREATED, POLICY_ACTIVATED, POLICY_RENEWAL', true],
+    ['payment', 'policy', 'GET /internal/policies/{id}', 'owner, status, amount'],
+    ['payment', 'policy', 'POST /internal/policies/{id}/activate', 'idempotent activation'],
+    ['payment', 'notification', 'POST /internal/notifications', 'PAYMENT_SUCCESS, PAYMENT_FAILED', true],
+    ['claims', 'policy', 'GET /internal/policies/{id}', 'status, term, sum insured'],
+    ['claims', 'notification', 'POST /internal/notifications', 'CLAIM_SUBMITTED / UNDER_REVIEW / APPROVED / REJECTED', true],
+  ];
+  document.getElementById('calls').innerHTML = CALLS.map(([a, b, path, why, n]) => `
+    <div class="call">
+      <span class="pill">${a}</span>
+      <span class="arrow${n ? ' n' : ''}" aria-label="calls"></span>
+      <span class="pill${n ? ' n' : ''}">${b}</span>
+      <code>${esc(path)}${why ? ` <span class="muted">· ${esc(why)}</span>` : ''}</code>
+    </div>`).join('');
+
+  /* ---------- deployment boxes ---------- */
+  const proc = (cls, title, sub) => `<div class="proc ${cls}"><b>${title}</b><span>${sub}</span></div>`;
+  document.getElementById('procs-now').innerHTML =
+    proc('fe', 'Vite dev server', 'npm run dev :5173') +
+    proc('gw', 'api-gateway', 'uvicorn :8000') +
+    SERVICES.map((s) => proc('', s.name, `uvicorn :${s.port}`)).join('') +
+    SERVICES.map((s) => proc('db', `${s.db}.db`, 'SQLite file')).join('');
+  document.getElementById('procs-next').innerHTML =
+    proc('fe', 'frontend', 'node:20 · vite preview :5173') +
+    proc('gw', 'api-gateway', 'container :8000') +
+    SERVICES.map((s) => proc('', s.name, `container :${s.port}`)).join('') +
+    proc('db', 'postgres', '16-alpine · host 5433') +
+    SERVICES.map((s) => proc('db', `coverwise_${s.db}`, `owner cw_${s.db}`)).join('');
+
+  /* ---------- sequence renderer ---------- */
+  // step types: m (message from→to, kind req|int|resp|ntf), s (self box at actor), p (phase), a (alt box)
+  function renderSeq(el, actors, steps) {
+    const n = actors.length;
+    const idx = Object.fromEntries(actors.map((a, i) => [a.id, i]));
+    const center = (i) => ((i + 0.5) / n) * 100;
+    let count = 0;
+    const head = `<div class="seq-head">${actors.map((a) => `<div class="actor ${a.cls}"><b>${esc(a.name)}</b><span>${esc(a.sub)}</span></div>`).join('')}</div>`;
+    const body = steps.map((st) => {
+      if (st.p) return `<div class="phase"><span>${esc(st.p)}</span></div>`;
+      if (st.a) return `<div class="alt${st.ok ? ' okish' : ''}"><b>${esc(st.a)}</b><span>${fmt(st.t)}</span></div>`;
+      if (st.s) {
+        const i = idx[st.s];
+        const cls = st.k === 'data' ? 'data' : st.k === 'gw' ? 'gw' : '';
+        return `<div class="self ${cls}"><div class="box" style="left:${center(i)}%">${fmt(st.t)}</div></div>`;
+      }
+      count += 1;
+      const a = idx[st.from], b = idx[st.to];
+      const left = Math.min(center(a), center(b)), width = Math.abs(center(a) - center(b));
+      const dir = b > a ? 'l2r' : 'r2l';
+      return `<div class="msg ${st.k || 'req'} ${dir}">
+        <div class="line" style="left:${left}%;width:${width}%"></div>
+        <div class="lbl" style="left:${left + width / 2}%"><span class="num">${count}</span>${fmt(st.t)}</div>
+      </div>`;
+    }).join('');
+    el.style.setProperty('--n', n);
+    el.innerHTML = head + `<div class="seq-body"><div class="lifelines">${actors.map(() => '<div></div>').join('')}</div>${body}</div>`;
+  }
+
+  renderSeq(document.getElementById('seq1'), [
+    { id: 'c', name: 'Customer', sub: 'React · :5173', cls: 'client' },
+    { id: 'g', name: 'API Gateway', sub: ':8000', cls: 'gw' },
+    { id: 'q', name: 'quote-service', sub: ':8004', cls: 'svc' },
+    { id: 'k', name: 'catalog-service', sub: ':8003', cls: 'svc' },
+    { id: 'pol', name: 'policy-service', sub: ':8005', cls: 'svc' },
+    { id: 'pay', name: 'payment-service', sub: ':8006', cls: 'svc' },
+    { id: 'n', name: 'notification-service', sub: ':8008', cls: 'notify' },
+  ], [
+    { p: 'Generate quote' },
+    { from: 'c', to: 'g', t: '`POST /api/quotes` {plan_id, age, sum_insured, …} + JWT' },
+    { s: 'g', k: 'gw', t: 'Verify JWT signature + expiry' },
+    { from: 'g', to: 'q', t: '`POST /quotes`' },
+    { from: 'q', to: 'k', k: 'int', t: '`GET /catalog/plans/{id}`' },
+    { from: 'k', to: 'q', k: 'resp', t: 'plan: base premium, sum insured, age range' },
+    { s: 'q', t: 'Premium engine: base × age × cover × loadings, + 18% GST' },
+    { s: 'q', k: 'data', t: 'quotes: ACTIVE, valid 7 days' },
+    { from: 'q', to: 'c', k: 'resp', t: '201 quote QT-… with breakdown (via gateway)' },
+
+    { p: 'Purchase policy' },
+    { from: 'c', to: 'g', t: '`POST /api/policies` {quote_id, insured_name, nominee}' },
+    { from: 'g', to: 'pol', t: '`POST /policies`' },
+    { s: 'pol', t: 'Policy for this quote already? → return it (200)' },
+    { from: 'pol', to: 'q', k: 'int', t: '`GET /internal/quotes/{id}`' },
+    { from: 'q', to: 'pol', k: 'resp', t: 'owner, status ACTIVE, not expired, total premium' },
+    { s: 'pol', k: 'data', t: 'policies: PENDING_PAYMENT (UNIQUE quote_id)' },
+    { from: 'pol', to: 'q', k: 'int', t: '`POST /internal/quotes/{id}/mark-used`' },
+    { from: 'pol', to: 'n', k: 'ntf', t: 'POLICY_CREATED' },
+    { from: 'pol', to: 'c', k: 'resp', t: '201 policy CW-HLT-… → open checkout' },
+
+    { p: 'Simulated payment' },
+    { from: 'c', to: 'g', t: '`POST /api/payments` + `Idempotency-Key` + test card' },
+    { from: 'g', to: 'pay', t: '`POST /payments`' },
+    { s: 'pay', t: 'Key seen before? → return original payment (200)' },
+    { from: 'pay', to: 'pol', k: 'int', t: '`GET /internal/policies/{id}`' },
+    { from: 'pol', to: 'pay', k: 'resp', t: 'owner, status, premium_amount' },
+    { s: 'pay', t: 'Policy already paid? → 409 ALREADY_PAID · validate test card (Luhn, expiry)' },
+    { a: 'Declined card 4000 0000 0000 0002', t: 'Saved as FAILED, PAYMENT_FAILED notification, response `402 PAYMENT_DECLINED`; the customer can retry' },
+    { s: 'pay', k: 'data', t: 'payments: SUCCESS + PENDING_ACTIVATION (last 4 digits only)' },
+    { from: 'pay', to: 'n', k: 'ntf', t: 'PAYMENT_SUCCESS' },
+
+    { p: 'Policy activation' },
+    { from: 'pay', to: 'pol', k: 'int', t: '`POST /internal/policies/{id}/activate` {payment_id}' },
+    { s: 'pol', k: 'data', t: 'ACTIVE, start/end dates (already ACTIVE → unchanged)' },
+    { from: 'pol', to: 'n', k: 'ntf', t: 'POLICY_ACTIVATED' },
+    { from: 'pol', to: 'pay', k: 'resp', t: '200 policy ACTIVE' },
+    { s: 'pay', k: 'data', t: 'activation_status = ACTIVATED' },
+    { a: 'If policy-service is unreachable', t: 'Payment stays SUCCESS / PENDING_ACTIVATION. `POST /payments/{id}/retry-activation` or a resubmit retries activation. The card is never charged twice.' },
+    { from: 'pay', to: 'c', k: 'resp', t: '201 payment SUCCESS · ACTIVATED (via gateway)' },
+  ]);
+
+  renderSeq(document.getElementById('seq2'), [
+    { id: 'c', name: 'Customer', sub: 'React · :5173', cls: 'client' },
+    { id: 'adm', name: 'Administrator', sub: 'React /admin', cls: 'client' },
+    { id: 'g', name: 'API Gateway', sub: ':8000', cls: 'gw' },
+    { id: 'cl', name: 'claims-service', sub: ':8007', cls: 'svc' },
+    { id: 'pol', name: 'policy-service', sub: ':8005', cls: 'svc' },
+    { id: 'n', name: 'notification-service', sub: ':8008', cls: 'notify' },
+  ], [
+    { p: 'Submit claim' },
+    { from: 'c', to: 'g', t: '`POST /api/claims` {policy_id, claim_type, incident_date, amount, description}' },
+    { from: 'g', to: 'cl', t: '`POST /claims` (JWT verified)' },
+    { from: 'cl', to: 'pol', k: 'int', t: '`GET /internal/policies/{id}`' },
+    { from: 'pol', to: 'cl', k: 'resp', t: 'owner, status, start/end date, sum insured' },
+    { s: 'cl', t: 'Owned + ACTIVE · date in term, not future · amount ≤ sum insured · no open duplicate · sanitise text' },
+    { s: 'cl', k: 'data', t: 'claims: SUBMITTED + claim_events row' },
+    { from: 'cl', to: 'n', k: 'ntf', t: 'CLAIM_SUBMITTED' },
+    { from: 'cl', to: 'c', k: 'resp', t: '201 claim CLM-…' },
+
+    { p: 'Admin review' },
+    { from: 'adm', to: 'g', t: '`GET /api/claims/admin/all?status=SUBMITTED`' },
+    { from: 'g', to: 'cl', t: 'forward · `require_admin` (customers get 403)' },
+    { from: 'cl', to: 'adm', k: 'resp', t: 'review queue' },
+    { from: 'adm', to: 'g', t: '`POST /api/claims/{id}/review` {action: start_review}' },
+    { from: 'g', to: 'cl', t: '`POST /claims/{id}/review`' },
+    { s: 'cl', k: 'data', t: 'SUBMITTED → UNDER_REVIEW + event' },
+    { from: 'cl', to: 'n', k: 'ntf', t: 'CLAIM_UNDER_REVIEW' },
+    { from: 'adm', to: 'g', t: 'review {action: approve, amount_approved, remarks}' },
+    { from: 'g', to: 'cl', t: '`POST /claims/{id}/review`' },
+    { s: 'cl', k: 'data', t: 'UNDER_REVIEW → APPROVED (amount ≤ claimed) + event' },
+    { from: 'cl', to: 'n', k: 'ntf', t: 'CLAIM_APPROVED' },
+    { from: 'cl', to: 'adm', k: 'resp', t: '200 claim APPROVED' },
+    { a: 'Alternative: reject', t: 'From SUBMITTED or UNDER_REVIEW with required remarks → REJECTED + CLAIM_REJECTED. Invalid transitions return `409 INVALID_STATE`.' },
+
+    { p: 'Customer is notified and tracks the claim' },
+    { from: 'c', to: 'g', t: '`GET /api/notifications/unread-count` (navbar, every 30 s)' },
+    { from: 'g', to: 'n', t: '`GET /notifications/unread-count`' },
+    { from: 'n', to: 'c', k: 'resp', t: '{count} → bell badge; `GET /notifications` lists them' },
+    { from: 'c', to: 'g', t: '`GET /api/claims/{id}`' },
+    { from: 'g', to: 'cl', t: '`GET /claims/{id}` (owner only, else 404)' },
+    { from: 'cl', to: 'c', k: 'resp', t: 'claim + timeline: SUBMITTED → UNDER_REVIEW → APPROVED' },
+  ]);
+})();
+</script>
