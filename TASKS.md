@@ -67,6 +67,6 @@ Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` bl
 - [x] M3 retrieval eval: recall@6 1.00, fact coverage@3 0.974, 0 access leaks (fake provider)
 - [x] M4 frontend: Ask CoverWise drawer + Admin › Knowledge base — 38 Vitest tests, browser-checked
 - [x] Isolated pgvector test stack for the VM (`docker-compose.ai-test.yml`, validated with `docker compose config`)
-- [ ] Run pgvector integration tests on the VM (manual step, user)
+- [x] pgvector integration tests on the Azure VM: 23 passed (PostgreSQL 16.16, pgvector 0.8.7, HNSW + full-text indexes verified, test resources cleaned up, 11 live containers unaffected, site HTTP 200) — 2026-12-02
 - [ ] Create Azure OpenAI resource + deployments in South India (manual, needs approval) and run eval with real models
 - [ ] Commit/merge/push decisions (awaiting approval)

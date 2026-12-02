@@ -104,6 +104,7 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 | Frontend unit tests | 38 passed (11 new assistant/knowledge-base tests) |
 | Live suites | 36 passed (contract + health for 10 services, authz, both e2e journeys, Policy Assistant e2e) |
 | Retrieval eval | recall@6 1.00 · hit@1 0.91 · MRR 0.948 · fact coverage@3 0.974 · 0 access leaks |
-| Not yet run | pgvector code path (needs the VM container), real Azure OpenAI quality (needs the resource) |
+| pgvector on the Azure VM | 23 passed: PostgreSQL 16.16, pgvector 0.8.7, `ix_chunks_hnsw` + `ix_chunks_tsv` present; test stack removed; live stack untouched |
+| Not yet run | Real Azure OpenAI quality (needs the resource) |
 
 **Issues found and fixed during Phase 1:** cover blocks (title + version line) outranking real sections → dropped short "Overview" blocks (fact coverage 0.79 → 0.97); sentence splitting broke "Rs. 7,777" and then merged sentences ending in "…years." → word-boundary abbreviation rule; gateway streamed raw bytes while dropping `content-encoding` → decoded `aiter_bytes()`.
