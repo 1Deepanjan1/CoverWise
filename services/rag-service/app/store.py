@@ -22,6 +22,11 @@ class Filters:
     plan_id: int | None = None
 
 
+def vector_literal(vec) -> str:
+    """pgvector text input format: '[0.1,0.2,...]' (bound as a parameter, then CAST(:q AS vector))."""
+    return "[" + ",".join(f"{float(x):.7g}" for x in vec) + "]"
+
+
 def bump_index_version(db: Session) -> None:
     db.execute(update(IndexState).where(IndexState.id == 1).values(version=IndexState.version + 1))
 
@@ -95,7 +100,7 @@ def vector_search(db: Session, qvec: list[float], f: Filters, k: int) -> list[tu
             f"SELECT id, 1 - (embedding <=> CAST(:q AS vector)) AS sim FROM chunks WHERE {where} "  # noqa: S608
             "ORDER BY embedding <=> CAST(:q AS vector) LIMIT :k"
         ).bindparams(bindparam("vis", expanding=True))
-        rows = db.execute(sql, {**params, "q": str(list(qvec)), "k": k}).all()
+        rows = db.execute(sql, {**params, "q": vector_literal(qvec), "k": k}).all()
         return [(r[0], float(r[1])) for r in rows]
     sql = text(f"SELECT id, embedding FROM chunks WHERE {where}").bindparams(  # noqa: S608 - constant fragment
         bindparam("vis", expanding=True)
@@ -137,7 +142,9 @@ def similarities(db: Session, ids: list[int], qvec: list[float]) -> dict[int, fl
         return {}
     if IS_POSTGRES:
         sql = text("SELECT id, 1 - (embedding <=> CAST(:q AS vector)) FROM chunks WHERE id IN :ids")
-        rows = db.execute(sql.bindparams(bindparam("ids", expanding=True)), {"ids": ids, "q": str(list(qvec))}).all()
+        rows = db.execute(
+            sql.bindparams(bindparam("ids", expanding=True)), {"ids": ids, "q": vector_literal(qvec)}
+        ).all()
         return {r[0]: float(r[1]) for r in rows}
     rows = db.execute(select(Chunk.id, Chunk.embedding).where(Chunk.id.in_(ids))).all()
     q = np.asarray(qvec, dtype=np.float32)

@@ -94,7 +94,7 @@ docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test up -d pgvec
 docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test --profile tests run --rm rag-pgvector-tests
 docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test down     # -v also deletes the test volume
 ```
-The same 22 rag-service tests then run against PostgreSQL + pgvector (HNSW, tsvector, iterative scan). Locally (no Docker), set `RAG_TEST_DATABASE_URL` to any pgvector database to do the same.
+Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` with a random password, checks the port, runs the tests, prints the pgvector version and indexes, then removes the test containers and volume; `KEEP=1` keeps them). The same rag-service tests then run against PostgreSQL + pgvector (HNSW, tsvector, iterative scan). Locally (no Docker), set `RAG_TEST_DATABASE_URL` to any pgvector database to do the same.
 
 **Results (2026-12-02, fake provider, SQLite):**
 | Check | Result |

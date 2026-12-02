@@ -240,5 +240,11 @@ def test_auth_and_validation(client):
     )
 
 
+def test_vector_literal_format():
+    from app.store import vector_literal
+
+    assert vector_literal([0.5, -0.25, 1e-9, 1.0]) == "[0.5,-0.25,1e-09,1]"
+
+
 def test_aster_fixture_sanity():
     assert len(ASTER) == 3
