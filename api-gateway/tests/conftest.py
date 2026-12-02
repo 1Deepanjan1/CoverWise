@@ -28,6 +28,20 @@ class Upstream:
             raise httpx.ConnectError("down")
         if request.url.path == "/health":
             return httpx.Response(200, json={"status": "ok", "database": "up"})
+        if request.url.path == "/assistant/chat":
+            sse = b'event: meta\ndata: {"conversation_id": "c1"}\n\nevent: done\ndata: {"answer": "ok"}\n\n'
+            return httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"})
+        if request.url.path.endswith("/file"):
+            return httpx.Response(
+                200,
+                content=b"%PDF-1.4",
+                headers={
+                    "content-type": "application/pdf",
+                    "content-disposition": 'inline; filename="a.pdf"',
+                    "x-content-type-options": "nosniff",
+                    "set-cookie": "should-not-pass=1",
+                },
+            )
         return httpx.Response(200, json={"ok": True, "path": request.url.path})
 
 

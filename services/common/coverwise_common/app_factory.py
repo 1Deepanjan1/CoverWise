@@ -17,11 +17,14 @@ def create_service_app(
     routers: list[APIRouter],
     seed: Callable[[Database], None] | None = None,
     description: str = "",
+    before_create: Callable[[Database], None] | None = None,
 ) -> FastAPI:
     setup_logging(f"{name}-service")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if before_create:  # e.g. CREATE EXTENSION vector, which must exist before tables are created
+            before_create(database)
         database.create_all(Base)
         if seed:
             seed(database)

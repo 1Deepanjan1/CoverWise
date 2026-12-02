@@ -5,6 +5,12 @@ Assert-Venv
 $failed = @()
 $env:PYTHONPATH = Join-Path $Root 'services\common'
 
+Write-Host "`n== pytest services/common (coverwise_common + coverwise_ai)" -ForegroundColor Cyan
+Push-Location (Join-Path $Root 'services\common')
+& $Py -m pytest -q -p no:cacheprovider
+if ($LASTEXITCODE -ne 0) { $failed += 'common' }
+Pop-Location
+
 foreach ($s in $Services) {
     Write-Host "`n== pytest $($s.Name)" -ForegroundColor Cyan
     Push-Location (Join-Path $Root $s.Dir)

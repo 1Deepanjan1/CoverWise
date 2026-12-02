@@ -1,0 +1,224 @@
+"""AI Policy Assistant: guard → conversation → (condense) → cache → retrieve → generate → validate → store."""
+
+import hashlib
+import json
+import logging
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from coverwise_ai.cache import TTLCache
+from coverwise_ai.chat import get_chat_model
+from coverwise_ai.guardrails import check_user_input, mask_pii, validate_citations
+from coverwise_ai.prompts import (
+    NO_ANSWER,
+    OUT_OF_SCOPE_TEXT,
+    REFUSAL_TEXT,
+    ContextChunk,
+    build_condense_messages,
+    build_rag_messages,
+)
+from coverwise_common.errors import ApiError
+from coverwise_common.security import CurrentUser
+
+from . import retrieval, store
+from .database import database
+from .models import Conversation, Message
+
+logger = logging.getLogger("rag.assistant")
+
+# Answers are cached per (index version, role scope, filters, question). Never cached when the question
+# contained personal data or depends on earlier turns, so one customer's details can't reach another.
+answer_cache = TTLCache(maxsize=1000, ttl_seconds=24 * 3600)
+UNAVAILABLE_TEXT = "The assistant is temporarily unavailable. Please try again in a moment."
+
+
+@dataclass
+class Prepared:
+    conversation_id: str
+    question: str
+    pii: bool
+    messages: list[dict] = field(default_factory=list)
+    chunks: list[ContextChunk] = field(default_factory=list)
+    doc_ids: dict[int, int] = field(default_factory=dict)  # citation number → document id
+    cache_key: str | None = None
+    final: dict | None = None  # set when no model call is needed (refusal or cache hit)
+    timings: dict = field(default_factory=dict)
+
+
+def _conversation(db: Session, user: CurrentUser, conversation_id: str | None) -> Conversation:
+    if conversation_id:
+        conv = db.get(Conversation, conversation_id)
+        if conv is None or conv.user_id != user.id:
+            raise ApiError(404, "Conversation not found")
+        return conv
+    conv = Conversation(id=str(uuid.uuid4()), user_id=user.id)
+    db.add(conv)
+    db.commit()
+    return conv
+
+
+def _history(db: Session, conversation_id: str) -> list[dict]:
+    rows = db.scalars(
+        select(Message).where(Message.conversation_id == conversation_id).order_by(Message.id.desc()).limit(6)
+    ).all()
+    return [{"role": m.role, "content": m.content} for m in reversed(rows) if not m.refused]
+
+
+def prepare(
+    db: Session, user: CurrentUser, message: str, conversation_id: str | None, category: str | None, plan_id: int | None
+) -> Prepared:
+    t0 = time.perf_counter()
+    masked, pii = mask_pii(message)
+    conv = _conversation(db, user, conversation_id)
+    prep = Prepared(conversation_id=conv.id, question=masked, pii=pii)
+
+    guard = check_user_input(message)
+    if not guard.allowed:
+        logger.warning("assistant_input_blocked", extra={"reason": guard.reason, "user_id": user.id})
+        prep.final = {"answer": OUT_OF_SCOPE_TEXT, "citations": [], "refused": True, "reason": guard.reason}
+        return prep
+
+    history = _history(db, conv.id)
+    question = masked
+    if history:
+        question = get_chat_model().complete(build_condense_messages(masked, history), max_tokens=120) or masked
+        if not check_user_input(question).allowed:
+            question = masked
+    prep.question = question
+
+    if not history and not pii:
+        scope = "admin" if user.is_admin else "customer"
+        raw = f"{store.index_version(db)}|{scope}|{category}|{plan_id}|{' '.join(question.lower().split())}"
+        prep.cache_key = hashlib.sha256(raw.encode()).hexdigest()
+        cached = answer_cache.get(prep.cache_key)
+        if cached:
+            prep.final = {**cached, "cached": True}
+            return prep
+
+    t1 = time.perf_counter()
+    hits = retrieval.search(db, question, "admin" if user.is_admin else "customer", category, plan_id)
+    prep.timings["retrieve_ms"] = round((time.perf_counter() - t1) * 1000, 1)
+    if not hits:
+        prep.final = {"answer": REFUSAL_TEXT, "citations": [], "refused": True, "reason": "no_relevant_documents"}
+        return prep
+
+    prep.chunks = [
+        ContextChunk(i + 1, h.chunk.title, h.chunk.section, h.chunk.page_from, h.chunk.page_to, h.chunk.content)
+        for i, h in enumerate(hits)
+    ]
+    prep.doc_ids = {i + 1: h.chunk.document_id for i, h in enumerate(hits)}
+    prep.messages = build_rag_messages(question, prep.chunks, history)
+    prep.timings["prepare_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    return prep
+
+
+def finalize(prep: Prepared, raw_answer: str) -> dict:
+    """Validate citations and keep only grounded answers."""
+    answer, used = validate_citations(raw_answer.strip(), len(prep.chunks))
+    answer, _ = mask_pii(answer)  # defence in depth: never echo identifiers
+    if raw_answer.strip() == NO_ANSWER or not used:
+        return {
+            "answer": REFUSAL_TEXT,
+            "citations": [],
+            "refused": True,
+            "reason": "no_answer" if raw_answer.strip() == NO_ANSWER else "no_citations",
+        }
+    by_n = {c.n: c for c in prep.chunks}
+    citations = [
+        {
+            "n": n,
+            "document_id": prep.doc_ids[n],
+            "title": by_n[n].title,
+            "section": by_n[n].section,
+            "page_from": by_n[n].page_from,
+            "page_to": by_n[n].page_to,
+        }
+        for n in used
+    ]
+    return {"answer": answer, "citations": citations, "refused": False, "reason": None}
+
+
+def save(prep: Prepared, result: dict, user: CurrentUser) -> dict:
+    """Store both turns (masked) and the cache entry; returns the API payload."""
+    with database.SessionLocal() as db:
+        db.add(
+            Message(conversation_id=prep.conversation_id, role="user", content=prep.question, refused=result["refused"])
+        )
+        reply = Message(
+            conversation_id=prep.conversation_id,
+            role="assistant",
+            content=result["answer"],
+            citations=result["citations"],
+            refused=result["refused"],
+        )
+        db.add(reply)
+        db.commit()
+        message_id = reply.id
+    if prep.cache_key and not result["refused"] and not result.get("cached"):
+        answer_cache.set(prep.cache_key, {k: result[k] for k in ("answer", "citations", "refused", "reason")})
+    logger.info(
+        "assistant_answer",
+        extra={
+            "user_id": user.id,
+            "refused": result["refused"],
+            "reason": result.get("reason"),
+            "cached": bool(result.get("cached")),
+            "chunks": len(prep.chunks),
+            **prep.timings,
+        },
+    )
+    return {
+        "conversation_id": prep.conversation_id,
+        "message_id": message_id,
+        "answer": result["answer"],
+        "citations": result["citations"],
+        "refused": result["refused"],
+        "reason": result.get("reason"),
+        "cached": bool(result.get("cached")),
+        "pii_masked": prep.pii,
+    }
+
+
+def answer(prep: Prepared, user: CurrentUser) -> dict:
+    if prep.final is None:
+        t = time.perf_counter()
+        try:
+            raw = get_chat_model().complete(prep.messages)
+        except Exception as exc:  # noqa: BLE001 - provider errors must not leak details
+            logger.error("model_error", extra={"error_type": type(exc).__name__})
+            raise ApiError(503, UNAVAILABLE_TEXT, "MODEL_UNAVAILABLE") from exc
+        prep.timings["generate_ms"] = round((time.perf_counter() - t) * 1000, 1)
+        return save(prep, finalize(prep, raw), user)
+    return save(prep, prep.final, user)
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def stream_answer(prep: Prepared, user: CurrentUser) -> Iterator[str]:
+    """Server-sent events: `meta`, then `token`s, then `done` with the validated answer and citations.
+
+    Clients replace the streamed text with `done.answer`, so an answer that fails validation is never kept.
+    """
+    yield _sse("meta", {"conversation_id": prep.conversation_id})
+    if prep.final is not None:
+        yield _sse("done", save(prep, prep.final, user))
+        return
+    parts: list[str] = []
+    t = time.perf_counter()
+    try:
+        for token in get_chat_model().stream(prep.messages):
+            parts.append(token)
+            yield _sse("token", {"text": token})
+    except Exception as exc:  # noqa: BLE001
+        logger.error("model_error", extra={"error_type": type(exc).__name__})
+        yield _sse("error", {"code": "MODEL_UNAVAILABLE", "message": UNAVAILABLE_TEXT})
+        return
+    prep.timings["generate_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    yield _sse("done", save(prep, finalize(prep, "".join(parts)), user))

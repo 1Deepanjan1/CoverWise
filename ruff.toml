@@ -13,6 +13,8 @@ ignore = [
 "**/tests/**" = ["S105", "S106", "S311", "E402"]
 "tests/**" = ["S105", "S106", "S311", "E402"]
 "services/common/coverwise_common/testing.py" = ["S105"]
+# Long lines here are the fictional policy-document text itself.
+"scripts/knowledge/generate_policy_documents.py" = ["E501"]
 
 [lint.isort]
-known-first-party = ["coverwise_common", "app"]
+known-first-party = ["coverwise_common", "coverwise_ai", "app"]

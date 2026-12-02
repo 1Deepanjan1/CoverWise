@@ -15,6 +15,8 @@ $Services = @(
     @{ Name = 'payment-service';      Port = 8006; Dir = 'services\payment-service' },
     @{ Name = 'claims-service';       Port = 8007; Dir = 'services\claims-service' },
     @{ Name = 'notification-service'; Port = 8008; Dir = 'services\notification-service' },
+    @{ Name = 'document-service';     Port = 8009; Dir = 'services\document-service' },
+    @{ Name = 'rag-service';          Port = 8010; Dir = 'services\rag-service' },
     @{ Name = 'api-gateway';          Port = 8000; Dir = 'api-gateway' }
 )
 

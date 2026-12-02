@@ -11,7 +11,8 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
+from starlette.background import BackgroundTask
 
 from coverwise_common import config
 from coverwise_common.errors import ApiError, error_response, register_error_handlers
@@ -31,6 +32,8 @@ ROUTES = {
     "payments": "payment",
     "claims": "claims",
     "notifications": "notification",
+    "documents": "document",  # AI Phase 1
+    "assistant": "rag",  # AI Phase 1
 }
 
 # (method, path prefix) pairs reachable without a token
@@ -42,7 +45,15 @@ PUBLIC = [
 ]
 
 FORWARD_HEADERS = ("authorization", "content-type", "idempotency-key", "accept")
+RETURN_HEADERS = ("content-type", "content-disposition", "x-content-type-options", "cache-control")
 MAX_BODY_BYTES = 1_000_000
+UPLOAD_BODY_BYTES = 21_000_000  # PDF uploads to /api/documents (20 MB file + form fields)
+STREAM_PATHS = {"assistant/chat"}  # forwarded chunk by chunk (server-sent events)
+SLOW_TIMEOUT = httpx.Timeout(10.0, read=90.0)  # AI answers can take longer than other calls
+
+
+def body_limit(prefix: str) -> int:
+    return UPLOAD_BODY_BYTES if prefix == "documents" else MAX_BODY_BYTES
 
 
 def is_public(method: str, path: str) -> bool:
@@ -109,20 +120,46 @@ async def proxy(prefix: str, request: Request, path: str = ""):
             raise ApiError(401, "Authentication required")
         decode_token(auth[7:])  # raises 401 on invalid/expired token; services re-verify
 
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > body_limit(prefix):
+        raise ApiError(413, "Request body too large", "PAYLOAD_TOO_LARGE")
     body = await request.body()
-    if len(body) > MAX_BODY_BYTES:
+    if len(body) > body_limit(prefix):
         raise ApiError(413, "Request body too large", "PAYLOAD_TOO_LARGE")
 
     headers = {k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS}
     headers["X-Request-ID"] = request.state.request_id
     url = f"{config.service_url(service)}/{full_path}"
+    client: httpx.AsyncClient = request.app.state.http
+    slow = prefix == "assistant"
     try:
-        upstream = await request.app.state.http.request(
-            request.method, url, params=request.query_params, content=body, headers=headers
+        if full_path in STREAM_PATHS:
+            upstream_req = client.build_request(
+                request.method, url, params=request.query_params, content=body, headers=headers, timeout=SLOW_TIMEOUT
+            )
+            upstream = await client.send(upstream_req, stream=True)
+            return StreamingResponse(
+                upstream.aiter_bytes(),  # decoded bytes; we don't forward content-encoding
+                status_code=upstream.status_code,
+                headers={**_returned(upstream), "X-Accel-Buffering": "no"},
+                background=BackgroundTask(upstream.aclose),
+            )
+        upstream = await client.request(
+            request.method,
+            url,
+            params=request.query_params,
+            content=body,
+            headers=headers,
+            **({"timeout": SLOW_TIMEOUT} if slow else {}),
         )
     except httpx.HTTPError as exc:
         logger.warning("upstream_unreachable", extra={"target": service, "error": type(exc).__name__})
         return error_response(request, 503, "SERVICE_UNAVAILABLE", f"The {service} service is unavailable")
 
-    passthrough = {"content-type": upstream.headers.get("content-type", "application/json")}
-    return Response(content=upstream.content, status_code=upstream.status_code, headers=passthrough)
+    return Response(content=upstream.content, status_code=upstream.status_code, headers=_returned(upstream))
+
+
+def _returned(upstream: httpx.Response) -> dict[str, str]:
+    headers = {k: upstream.headers[k] for k in RETURN_HEADERS if k in upstream.headers}
+    headers.setdefault("content-type", "application/json")
+    return headers

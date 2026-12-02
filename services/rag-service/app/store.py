@@ -1,0 +1,148 @@
+"""Knowledge index: write chunks and run vector + keyword search on SQLite or PostgreSQL/pgvector.
+
+All SQL uses bound parameters. Keyword queries are built only from alphanumeric tokens.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from sqlalchemy import bindparam, delete, select, text, update
+from sqlalchemy.orm import Session
+
+from coverwise_ai.embeddings import tokenize
+
+from .database import IS_POSTGRES
+from .models import Chunk, IndexState
+
+
+@dataclass
+class Filters:
+    visibility: list[str]
+    category: str | None = None
+    plan_id: int | None = None
+
+
+def bump_index_version(db: Session) -> None:
+    db.execute(update(IndexState).where(IndexState.id == 1).values(version=IndexState.version + 1))
+
+
+def index_version(db: Session) -> int:
+    return db.scalar(select(IndexState.version).where(IndexState.id == 1)) or 1
+
+
+def replace_document(db: Session, rows: list[Chunk]) -> None:
+    """Swap all chunks of a document for the new version in one transaction (atomic activation)."""
+    document_id = rows[0].document_id
+    old_ids = db.scalars(select(Chunk.id).where(Chunk.document_id == document_id)).all()
+    if old_ids and not IS_POSTGRES:
+        db.execute(
+            text("DELETE FROM chunks_fts WHERE rowid IN :ids").bindparams(bindparam("ids", expanding=True)),
+            {"ids": list(old_ids)},
+        )
+    db.execute(delete(Chunk).where(Chunk.document_id == document_id))
+    db.add_all(rows)
+    db.flush()
+    if not IS_POSTGRES:
+        db.execute(
+            text("INSERT INTO chunks_fts(rowid, body) VALUES (:id, :body)"),
+            [{"id": r.id, "body": f"{r.title} {r.section} {r.content}"} for r in rows],
+        )
+    bump_index_version(db)
+    db.commit()
+
+
+def deactivate_document(db: Session, document_id: int) -> int:
+    ids = db.scalars(select(Chunk.id).where(Chunk.document_id == document_id)).all()
+    if ids and not IS_POSTGRES:
+        db.execute(
+            text("DELETE FROM chunks_fts WHERE rowid IN :ids").bindparams(bindparam("ids", expanding=True)),
+            {"ids": list(ids)},
+        )
+    db.execute(delete(Chunk).where(Chunk.document_id == document_id))
+    bump_index_version(db)
+    db.commit()
+    return len(ids)
+
+
+def _filter_sql(f: Filters, alias: str = "") -> tuple[str, dict]:
+    p = f"{alias}." if alias else ""
+    sql = f"{p}is_active AND NOT {p}flagged AND {p}visibility IN :vis"
+    params: dict = {"vis": f.visibility}
+    if f.category:
+        sql += f" AND ({p}category = :cat OR {p}category IS NULL)"  # general guides apply to every category
+        params["cat"] = f.category
+    if f.plan_id:
+        sql += f" AND ({p}plan_id = :pid OR {p}plan_id IS NULL)"
+        params["pid"] = f.plan_id
+    return sql, params
+
+
+def _keyword_terms(query: str) -> list[str]:
+    return list(dict.fromkeys(t for t in tokenize(query) if t.isalnum()))[:20]
+
+
+def vector_search(db: Session, qvec: list[float], f: Filters, k: int) -> list[tuple[int, float]]:
+    """Return [(chunk_id, cosine_similarity)] best first."""
+    where, params = _filter_sql(f)
+    if IS_POSTGRES:
+        db.execute(text("SET LOCAL hnsw.ef_search = 80"))
+        try:  # pgvector >= 0.8 keeps recall high when filters remove many neighbours
+            db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        except Exception:  # noqa: BLE001 - older pgvector: fall back silently
+            db.rollback()
+        # `where` is built only from constant column names (_filter_sql); every value is a bound parameter.
+        sql = text(
+            f"SELECT id, 1 - (embedding <=> CAST(:q AS vector)) AS sim FROM chunks WHERE {where} "  # noqa: S608
+            "ORDER BY embedding <=> CAST(:q AS vector) LIMIT :k"
+        ).bindparams(bindparam("vis", expanding=True))
+        rows = db.execute(sql, {**params, "q": str(list(qvec)), "k": k}).all()
+        return [(r[0], float(r[1])) for r in rows]
+    sql = text(f"SELECT id, embedding FROM chunks WHERE {where}").bindparams(  # noqa: S608 - constant fragment
+        bindparam("vis", expanding=True)
+    )
+    rows = db.execute(sql, params).all()
+    if not rows:
+        return []
+    ids = np.array([r[0] for r in rows])
+    matrix = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
+    sims = matrix @ np.asarray(qvec, dtype=np.float32)
+    order = np.argsort(-sims)[:k]
+    return [(int(ids[i]), float(sims[i])) for i in order]
+
+
+def keyword_search(db: Session, query: str, f: Filters, k: int) -> list[int]:
+    """Return chunk ids ranked by full-text relevance (any query term may match)."""
+    terms = _keyword_terms(query)
+    if not terms:
+        return []
+    where, params = _filter_sql(f, "c")  # constant column names only; values are bound below
+    if IS_POSTGRES:
+        sql = text(
+            f"SELECT c.id FROM chunks c WHERE c.content_tsv @@ to_tsquery('english', :tsq) AND {where} "  # noqa: S608
+            "ORDER BY ts_rank_cd(c.content_tsv, to_tsquery('english', :tsq)) DESC LIMIT :k"
+        )
+        params["tsq"] = " | ".join(terms)  # alphanumeric tokens only, passed as a bound parameter
+    else:
+        sql = text(
+            "SELECT c.id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid "  # noqa: S608 - constant fragment
+            f"WHERE chunks_fts MATCH :m AND {where} ORDER BY bm25(chunks_fts) LIMIT :k"
+        )
+        params["m"] = " OR ".join(f'"{t}"' for t in terms)
+    rows = db.execute(sql.bindparams(bindparam("vis", expanding=True)), {**params, "k": k}).all()
+    return [r[0] for r in rows]
+
+
+def similarities(db: Session, ids: list[int], qvec: list[float]) -> dict[int, float]:
+    if not ids:
+        return {}
+    if IS_POSTGRES:
+        sql = text("SELECT id, 1 - (embedding <=> CAST(:q AS vector)) FROM chunks WHERE id IN :ids")
+        rows = db.execute(sql.bindparams(bindparam("ids", expanding=True)), {"ids": ids, "q": str(list(qvec))}).all()
+        return {r[0]: float(r[1]) for r in rows}
+    rows = db.execute(select(Chunk.id, Chunk.embedding).where(Chunk.id.in_(ids))).all()
+    q = np.asarray(qvec, dtype=np.float32)
+    return {r[0]: float(np.asarray(r[1], dtype=np.float32) @ q) for r in rows}
+
+
+def load_chunks(db: Session, ids: list[int]) -> dict[int, Chunk]:
+    return {c.id: c for c in db.scalars(select(Chunk).where(Chunk.id.in_(ids)))}

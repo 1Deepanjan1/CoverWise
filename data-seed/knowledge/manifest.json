@@ -1,0 +1,164 @@
+[
+  {
+    "file": "aster-care-plus-policy-wording.pdf",
+    "title": "Aster Care Plus Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "health",
+    "plan_slug": "aster-care-plus",
+    "provider": "Aster Health Assurance",
+    "visibility": "customer"
+  },
+  {
+    "file": "aster-supreme-shield-policy-wording.pdf",
+    "title": "Aster Supreme Shield Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "health",
+    "plan_slug": "aster-supreme-shield",
+    "provider": "Aster Health Assurance",
+    "visibility": "customer"
+  },
+  {
+    "file": "meridian-family-floater-policy-wording.pdf",
+    "title": "Meridian Family Floater Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "health",
+    "plan_slug": "meridian-family-floater",
+    "provider": "Meridian Mutual",
+    "visibility": "customer"
+  },
+  {
+    "file": "solace-essential-health-policy-wording.pdf",
+    "title": "Solace Essential Health Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "health",
+    "plan_slug": "solace-essential-health",
+    "provider": "Solace Insurance",
+    "visibility": "customer"
+  },
+  {
+    "file": "kestrel-senior-care-policy-wording.pdf",
+    "title": "Kestrel Senior Care Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "health",
+    "plan_slug": "kestrel-senior-care",
+    "provider": "Kestrel General",
+    "visibility": "customer"
+  },
+  {
+    "file": "northwind-isecure-term-policy-wording.pdf",
+    "title": "Northwind iSecure Term Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "life",
+    "plan_slug": "northwind-isecure-term",
+    "provider": "Northwind Life",
+    "visibility": "customer"
+  },
+  {
+    "file": "meridian-life-guard-policy-wording.pdf",
+    "title": "Meridian Life Guard Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "life",
+    "plan_slug": "meridian-life-guard",
+    "provider": "Meridian Mutual",
+    "visibility": "customer"
+  },
+  {
+    "file": "solace-smart-term-policy-wording.pdf",
+    "title": "Solace Smart Term Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "life",
+    "plan_slug": "solace-smart-term",
+    "provider": "Solace Insurance",
+    "visibility": "customer"
+  },
+  {
+    "file": "northwind-legacy-max-policy-wording.pdf",
+    "title": "Northwind Legacy Max Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "life",
+    "plan_slug": "northwind-legacy-max",
+    "provider": "Northwind Life",
+    "visibility": "customer"
+  },
+  {
+    "file": "kestrel-drivesafe-comprehensive-policy-wording.pdf",
+    "title": "Kestrel DriveSafe Comprehensive Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "motor",
+    "plan_slug": "kestrel-drivesafe-comprehensive",
+    "provider": "Kestrel General",
+    "visibility": "customer"
+  },
+  {
+    "file": "meridian-car-secure-policy-wording.pdf",
+    "title": "Meridian Car Secure Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "motor",
+    "plan_slug": "meridian-car-secure",
+    "provider": "Meridian Mutual",
+    "visibility": "customer"
+  },
+  {
+    "file": "solace-two-wheeler-plus-policy-wording.pdf",
+    "title": "Solace Two-Wheeler Plus Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "motor",
+    "plan_slug": "solace-two-wheeler-plus",
+    "provider": "Solace Insurance",
+    "visibility": "customer"
+  },
+  {
+    "file": "blueharbor-globe-trotter-policy-wording.pdf",
+    "title": "BlueHarbor Globe Trotter Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "travel",
+    "plan_slug": "blueharbor-globe-trotter",
+    "provider": "BlueHarbor Travel Cover",
+    "visibility": "customer"
+  },
+  {
+    "file": "blueharbor-americas-elite-policy-wording.pdf",
+    "title": "BlueHarbor Americas Elite Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "travel",
+    "plan_slug": "blueharbor-americas-elite",
+    "provider": "BlueHarbor Travel Cover",
+    "visibility": "customer"
+  },
+  {
+    "file": "kestrel-asia-explorer-policy-wording.pdf",
+    "title": "Kestrel Asia Explorer Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "travel",
+    "plan_slug": "kestrel-asia-explorer",
+    "provider": "Kestrel General",
+    "visibility": "customer"
+  },
+  {
+    "file": "aster-student-abroad-policy-wording.pdf",
+    "title": "Aster Student Abroad Policy Wording",
+    "doc_type": "policy_wording",
+    "category": "travel",
+    "plan_slug": "aster-student-abroad",
+    "provider": "Aster Health Assurance",
+    "visibility": "customer"
+  },
+  {
+    "file": "coverwise-claims-guide.pdf",
+    "title": "CoverWise Claims Guide",
+    "doc_type": "claims_guide",
+    "category": null,
+    "plan_slug": null,
+    "provider": "CoverWise",
+    "visibility": "customer"
+  },
+  {
+    "file": "internal-claims-assessment-guidelines.pdf",
+    "title": "Internal Claims Assessment Guidelines",
+    "doc_type": "internal_guideline",
+    "category": null,
+    "plan_slug": null,
+    "provider": "CoverWise",
+    "visibility": "admin"
+  }
+]

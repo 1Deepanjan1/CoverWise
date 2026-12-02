@@ -46,6 +46,37 @@ def test_idempotency_header_forwarded(client, upstream):
     assert upstream.requests[0].url.port == 8006
 
 
+def test_ai_routes_require_token_and_reach_new_services(client, upstream):
+    assert client.post("/api/assistant/chat", json={"message": "hi"}).status_code == 401
+    assert client.get("/api/documents").status_code == 401
+    assert client.get("/api/documents", headers=auth_header(5)).status_code == 200
+    assert upstream.requests[-1].url.port == 8009
+    assert client.post("/api/assistant/internal/search", headers=auth_header(1, "admin")).status_code == 404
+
+
+def test_chat_is_streamed_through(client, upstream):
+    r = client.post("/api/assistant/chat", json={"message": "hi"}, headers=auth_header(5))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert "event: done" in r.text and r.headers["x-accel-buffering"] == "no"
+    assert upstream.requests[-1].url.port == 8010
+
+
+def test_body_limits_per_route(client):
+    big = b"x" * 2_000_000
+    h = {**auth_header(1, "admin"), "content-type": "application/octet-stream"}
+    assert client.post("/api/claims", content=big, headers=h).status_code == 413
+    assert client.post("/api/documents", content=big, headers=h).status_code == 200
+    assert client.post("/api/documents", content=b"x" * 21_500_000, headers=h).status_code == 413
+
+
+def test_download_headers_pass_through_but_not_cookies(client):
+    r = client.get("/api/documents/1/file", headers=auth_header(5))
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.headers["content-disposition"].startswith("inline")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "set-cookie" not in r.headers
+
+
 def test_cors_allows_only_configured_origin(client):
     ok = client.options(
         "/api/catalog/plans",

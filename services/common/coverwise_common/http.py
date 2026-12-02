@@ -22,11 +22,15 @@ def internal_headers(request_id: str | None = None) -> dict[str, str]:
     return headers
 
 
-def call_service(method: str, service: str, path: str, *, json=None, params=None, request_id=None):
-    """Call another service; map network/5xx failures to 503/502 and pass 4xx through."""
+def call_service(method: str, service: str, path: str, *, json=None, params=None, request_id=None, timeout=None):
+    """Call another service; map network/5xx failures to 503/502 and pass 4xx through.
+
+    `timeout` (seconds) overrides the default 5 s, e.g. for document ingestion.
+    """
     url = f"{config.service_url(service)}{path}"
+    extra = {"timeout": timeout} if timeout else {}
     try:
-        resp = _client.request(method, url, json=json, params=params, headers=internal_headers(request_id))
+        resp = _client.request(method, url, json=json, params=params, headers=internal_headers(request_id), **extra)
     except httpx.HTTPError as exc:
         logger.warning("upstream_unreachable", extra={"target": service, "path": path, "error": type(exc).__name__})
         raise ApiError(503, f"The {service} service is unavailable") from exc

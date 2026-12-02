@@ -18,6 +18,8 @@ SERVICE_PORTS = {
     "payment": 8006,
     "claims": 8007,
     "notification": 8008,
+    "document": 8009,
+    "rag": 8010,
 }
 
 

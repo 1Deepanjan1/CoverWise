@@ -61,6 +61,23 @@ EXPECTED = {
         ("post", "/notifications/read-all"),
         ("post", "/internal/notifications"),
     },
+    "document": {
+        ("post", "/documents"),
+        ("get", "/documents"),
+        ("get", "/documents/{document_id}"),
+        ("get", "/documents/{document_id}/file"),
+        ("post", "/documents/{document_id}/versions"),
+        ("post", "/documents/{document_id}/reindex"),
+        ("post", "/documents/{document_id}/deactivate"),
+    },
+    "rag": {
+        ("post", "/assistant/chat"),
+        ("get", "/assistant/conversations/{conversation_id}"),
+        ("post", "/assistant/feedback"),
+        ("post", "/internal/chunks"),
+        ("post", "/internal/documents/{document_id}/deactivate"),
+        ("post", "/internal/search"),
+    },
 }
 
 
