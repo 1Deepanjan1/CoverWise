@@ -1,0 +1,104 @@
+# Isolated staging copy of the stack on the Azure VM, for rehearsing a deployment before touching production.
+#
+# Always used ON TOP OF docker-compose.yml, from a separate checkout (e.g. ~/coverwise-staging), under its own
+# project name. Driven by scripts/vm/staging.sh. Do not run it by hand from the live deployment directory.
+#
+#   docker compose -p coverwise-staging -f docker-compose.yml -f docker-compose.staging.yml ...
+#
+# Isolation from the live "coverwise" project:
+# - project "coverwise-staging": its own containers, network and volumes (coverwise-staging_pgdata, _claimdocs);
+# - images live under coverwise-staging/<service>:<tag> and never replace the live images' tags;
+# - no backend port is published. Gateway and frontend bind to 127.0.0.1 only, on offset ports (reach them
+#   over an SSH tunnel). Nothing is exposed through Nginx;
+# - its own .env, generated with random test-only secrets. It holds no production data and no production secrets;
+# - CPU and memory limits on every container, and restart "no", so it never competes with production after a reboot.
+#
+# ":live" image tags are copies of the images the live containers run (tagged by staging.sh). ":new" tags are
+# built from this checkout. CLAIMS_TAG / GATEWAY_TAG choose which version runs, so the same file serves the
+# baseline, upgrade and rollback drills.
+#
+# Needs Docker Compose v2.24.0 or later (for !reset / !override).
+
+x-staging: &staging
+  restart: "no"
+  mem_limit: 256m
+  cpus: 0.5
+
+services:
+  postgres:
+    <<: *staging
+    ports: !reset []
+    mem_limit: 512m
+
+  auth-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/auth-service:live
+  customer-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/customer-service:live
+  catalog-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/catalog-service:live
+  quote-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/quote-service:live
+  policy-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/policy-service:live
+  payment-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/payment-service:live
+  notification-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/notification-service:live
+
+  claims-service:
+    <<: *staging
+    ports: !reset []
+    image: coverwise-staging/claims-service:${CLAIMS_TAG:-live}
+    mem_limit: 512m    # Tesseract and PDF rendering
+
+  api-gateway:
+    <<: *staging
+    image: coverwise-staging/api-gateway:${GATEWAY_TAG:-live}
+    ports: !override
+      - "127.0.0.1:${STAGING_GATEWAY_PORT:-18000}:8000"
+
+  # Only the new frontend runs in staging, built from this checkout and pointed at the staging gateway.
+  # A copy of the live frontend would call the production API, so it is never started here.
+  frontend:
+    <<: *staging
+    image: coverwise-staging/frontend:new
+    mem_limit: 384m
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:${STAGING_GATEWAY_PORT:-18000}/api
+        VITE_ENABLE_AI_FEATURES: "false"
+    ports: !override
+      - "127.0.0.1:${STAGING_FRONTEND_PORT:-15173}:5173"
+
+  # One-off runner for the live test suites inside the staging network (profile "tests").
+  staging-tests:
+    image: python:3.12-slim
+    profiles: ["tests"]
+    restart: "no"
+    working_dir: /src
+    volumes:
+      - ./:/src:ro
+    env_file: .env
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      GATEWAY_URL: http://api-gateway:8000
+    mem_limit: 512m
+    cpus: 1.0
+    command: >
+      sh -c "pip install -q --disable-pip-version-check pytest==8.3.4 httpx==0.28.1 python-dotenv==1.0.1 &&
+             python -m pytest -q -p no:cacheprovider $${STAGING_TEST_FILES}"

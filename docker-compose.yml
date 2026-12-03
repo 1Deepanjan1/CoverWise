@@ -118,6 +118,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *service-env
+      GATEWAY_AI_ROUTES: "false"   # the AI services (document, rag) are not part of this stack yet
     ports: ["8000:8000"]
     depends_on:
       auth-service: { condition: service_healthy }

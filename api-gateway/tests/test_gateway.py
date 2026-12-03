@@ -54,6 +54,17 @@ def test_ai_routes_require_token_and_reach_new_services(client, upstream):
     assert client.post("/api/assistant/internal/search", headers=auth_header(1, "admin")).status_code == 404
 
 
+def test_ai_routes_can_be_switched_off(client, upstream, monkeypatch):
+    # Container deployments without the document/rag services set GATEWAY_AI_ROUTES=false.
+    monkeypatch.setenv("GATEWAY_AI_ROUTES", "false")
+    assert client.get("/api/documents", headers=auth_header(5)).status_code == 404
+    assert client.post("/api/assistant/chat", json={"message": "hi"}, headers=auth_header(5)).status_code == 404
+    assert upstream.requests == []
+    services = client.get("/health/services").json()["services"]
+    assert "document" not in services and "rag" not in services and "claims" in services
+    assert client.get("/api/policies", headers=auth_header(5)).status_code == 200
+
+
 def test_chat_is_streamed_through(client, upstream):
     r = client.post("/api/assistant/chat", json={"message": "hi"}, headers=auth_header(5))
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")

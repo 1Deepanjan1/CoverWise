@@ -98,4 +98,11 @@ Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` bl
   - admin document review panel, attention notice (never blocks decisions).
 - [x] Tests: 31 backend, 16 frontend, 1 live e2e. Docs: ARCHITECTURE §16, AGENT §16, HARNESS §8, README.
 - [ ] Future (needs approval): Azure AI Document Intelligence engine, Azure Blob storage, KYC checks.
-- [ ] Containers not built here (no Docker on this host). Build and test on the VM before any deployment.
+- [x] Deployment readiness (2026-12-03, local):
+  - AI switches so the core-only container stack shows no broken AI UI and reports healthy: `GATEWAY_AI_ROUTES`, `VITE_ENABLE_AI_FEATURES`. Tests: 1 gateway, 3 Vitest.
+  - Fixed a claims Dockerfile line that would have failed the image build (a literal `
+` in the Tesseract `RUN`).
+- [x] Staging rehearsal tooling: `docker-compose.staging.yml` (merged config validated locally with `docker compose config`) and `scripts/vm/staging.sh`. The script has not run yet; there is no Docker engine on this host.
+- [x] Deployment and rollback plan: `docs/deployment-claim-documents.md`.
+- [ ] Run the staging rehearsal on the VM and check the admin UI manually there (approval gate G1).
+- [ ] Production deployment (gate G3), after a successful rehearsal.

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import AssistantLauncher from './components/assistant/AssistantLauncher.jsx';
+import { aiFeaturesEnabled } from './utils/features.js';
 import Footer from './components/Footer.jsx';
 import Navbar from './components/Navbar.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
@@ -68,7 +69,7 @@ export default function App() {
           />
         </Routes>
       </main>
-      <AssistantLauncher />
+      {aiFeaturesEnabled() && <AssistantLauncher />}
       <Footer />
     </div>
   );

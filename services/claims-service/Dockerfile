@@ -6,7 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1     PYTHONUNBUFFERED=1     PYTHONPATH=/app/common
 WORKDIR /app/service
 RUN useradd --system --uid 10001 appuser
 # Local OCR (Tesseract, Apache-2.0) for claim document checks; no cloud service, no cost.
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \n    && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
 # Claim documents live on a named volume mounted here (ownership is copied to the new volume).
 RUN mkdir -p /data/claim-documents && chown appuser /data/claim-documents
 

@@ -398,3 +398,8 @@ Every finding has a code, a severity and a plain-language reason. The claim-leve
 **Future integration points:**
 - Swap the OCR engine (Azure AI Document Intelligence prebuilt invoice model) or the blob store (Azure Blob Storage) behind the existing interfaces.
 - Add a KYC check as another finding source in `check_document`.
+
+**Deployments without the AI services:**
+- `docker-compose.yml` runs only the core platform, so the gateway gets `GATEWAY_AI_ROUTES=false`. `/api/documents` and `/api/assistant` then return 404, and `document`/`rag` are left out of `/health/services`.
+- The frontend image is built with `VITE_ENABLE_AI_FEATURES=false` (Dockerfile default). This hides Ask CoverWise and the Knowledge base tab and skips their requests.
+- Both switches default to on for native local development.

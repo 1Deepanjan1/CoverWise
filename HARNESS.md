@@ -133,4 +133,5 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 | Real OCR | 3 tests run Tesseract on PNG, JPEG and scanned-PDF invoices. They are skipped only when Tesseract isn't installed (it is on this host and in the claims image) |
 | Live test | `tests/e2e/test_claim_documents.py`: upload through the gateway, background checks, stranger access 404, admin download/verify, claim decision stays manual, closed claim rejects uploads |
 | Configuration | `OCR_ENGINE` (`tesseract` / `none`), `TESSERACT_CMD`, `CLAIM_DOCUMENTS_DIR` (default `data/claim-documents`; Docker volume `claimdocs`) |
+| VM staging | `bash scripts/vm/staging.sh all` on the VM, from a separate checkout. Rehearses upgrade and rollback against copies of the live images in project `coverwise-staging` (localhost ports, own volumes and secrets). Runs the image tests with real Tesseract and the live e2e, and checks the live containers are untouched. Plan: `docs/deployment-claim-documents.md` |
 | Observe | `logs/claims-service.log`: `document_uploaded`, `document_checked` (with status), `document_check_failed`. No file contents or OCR text are logged |

@@ -35,6 +35,16 @@ ROUTES = {
     "documents": "document",  # AI Phase 1
     "assistant": "rag",  # AI Phase 1
 }
+AI_ROUTES = {"documents", "assistant"}
+
+
+def active_routes() -> dict[str, str]:
+    """Routes this deployment serves. GATEWAY_AI_ROUTES=false (containers without the AI services) drops the AI
+    routes, so they return 404 and are left out of /health/services instead of showing as down."""
+    if (config.env("GATEWAY_AI_ROUTES", "true") or "true").lower() == "false":
+        return {k: v for k, v in ROUTES.items() if k not in AI_ROUTES}
+    return ROUTES
+
 
 # (method, path prefix) pairs reachable without a token
 PUBLIC = [
@@ -106,7 +116,7 @@ async def services_health(request: Request):
         except Exception:  # noqa: BLE001 - report as down, never raise
             return name, {"status": "down", "database": None}
 
-    results = dict(await asyncio.gather(*(check(s) for s in sorted(set(ROUTES.values())))))
+    results = dict(await asyncio.gather(*(check(s) for s in sorted(set(active_routes().values())))))
     overall = "ok" if all(v["status"] == "ok" for v in results.values()) else "degraded"
     return {"status": overall, "gateway": "ok", "services": results}
 
@@ -114,7 +124,7 @@ async def services_health(request: Request):
 @app.api_route("/api/{prefix}/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
 @app.api_route("/api/{prefix}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
 async def proxy(prefix: str, request: Request, path: str = ""):
-    service = ROUTES.get(prefix)
+    service = active_routes().get(prefix)
     full_path = f"{prefix}/{path}".rstrip("/")
     if not service or "internal" in full_path.split("/"):
         raise ApiError(404, "Route not found")

@@ -7,6 +7,7 @@ import PlanEditor from '../components/admin/PlanEditor.jsx';
 import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components/ui.jsx';
 import { useAsync } from '../hooks/useAsync.js';
 import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
+import { aiFeaturesEnabled } from '../utils/features.js';
 import { formatCurrency } from '../utils/format.js';
 
 const TABS = [
@@ -16,7 +17,7 @@ const TABS = [
   ['policies', 'Policies'],
   ['payments', 'Payments'],
   ['knowledge', 'Knowledge base'],
-];
+].filter(([id]) => id !== 'knowledge' || aiFeaturesEnabled());
 const INDEXING = ['QUEUED', 'PROCESSING'];
 const CLAIM_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'];
 
@@ -39,7 +40,8 @@ export default function Admin() {
   const policies = useAsync(api.adminListPolicies, []);
   const payments = useAsync(api.adminListPayments, []);
   const users = useAsync(api.listUsers, []);
-  const documents = useAsync(api.listDocuments, []);
+  // Knowledge-base documents need the AI document service; skip the request when AI features are off.
+  const documents = useAsync(() => (aiFeaturesEnabled() ? api.listDocuments() : []), []);
   const indexing = (documents.data || []).some((d) => INDEXING.includes(d.versions[d.versions.length - 1]?.status));
   const reloadDocuments = documents.reload;
 

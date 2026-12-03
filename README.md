@@ -187,7 +187,9 @@ docker compose down
 ```
 `docker-compose.yml` runs the core platform with PostgreSQL (one database + restricted user per service). The AI services are not added to it yet. `docker-compose.ai-test.yml` is a separate, isolated stack (pgvector + test runner, localhost-only port, resource limits) used to verify the pgvector path.
 
-A live deployment of the core platform runs on an Azure VM behind Nginx with HTTPS. That host's configuration (Nginx, TLS, its `.env`) is deliberately **not** in this repository.
+In containers the AI features are switched off (`GATEWAY_AI_ROUTES=false` on the gateway, `VITE_ENABLE_AI_FEATURES=false` in the frontend build) until the AI services are deployed too.
+
+A live deployment of the core platform runs on an Azure VM behind Nginx with HTTPS. That host's configuration (Nginx, TLS, its `.env`) is deliberately **not** in this repository. Releases are rehearsed first in an isolated staging copy on the same VM (`scripts/vm/staging.sh`, `docker-compose.staging.yml`); see [docs/deployment-claim-documents.md](docs/deployment-claim-documents.md) for the deployment and rollback plan.
 
 ## Project structure
 ```
