@@ -133,7 +133,7 @@ Customers click **Ask CoverWise** to ask about coverage, waiting periods, exclus
 | Script | What it runs | Last result |
 |---|---|---|
 | `lint.ps1` | Ruff + ESLint | 0 errors |
-| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 162 backend + 38 frontend passed |
+| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 142 backend + 38 frontend passed |
 | `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant | 36 passed |
 | `ai-eval.ps1` | Retrieval evaluation on 67 golden questions + an access-leak probe | recall@6 1.00, 0 leaks (fake provider) |
 | `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |

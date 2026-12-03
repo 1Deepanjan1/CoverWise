@@ -107,11 +107,11 @@ docker compose -f docker-compose.ai-test.yml --env-file .env.ai-test down     # 
 ```
 Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` with a random password, checks the port, runs the tests, prints the pgvector version and indexes, then removes the test containers and volume; `KEEP=1` keeps them). The same rag-service tests then run against PostgreSQL + pgvector (HNSW, tsvector, iterative scan). Locally (no Docker), set `RAG_TEST_DATABASE_URL` to any pgvector database to do the same.
 
-**Results (2026-12-02, fake provider, SQLite):**
+**Results (re-run 2026-12-03, fake provider, SQLite; pgvector row from 2026-12-02):**
 | Check | Result |
 |---|---|
 | Ruff / ESLint | 0 errors (11 pre-existing ESLint warnings) |
-| Backend unit tests | 156 passed (common 24, auth 9, customer 6, catalog 5, quote 8, policy 9, payment 10, claims 6, notification 4, document 10, rag 22, gateway 11) |
+| Backend unit tests | 142 passed (common 39 incl. 15 cost-guard tests, auth 9, customer 6, catalog 5, quote 8, policy 9, payment 10, claims 6, notification 4, document 10, rag 25, gateway 11) |
 | Frontend unit tests | 38 passed (11 new assistant/knowledge-base tests) |
 | Live suites | 36 passed (contract + health for 10 services, authz, both e2e journeys, Policy Assistant e2e) |
 | Retrieval eval | recall@6 1.00 · hit@1 0.91 · MRR 0.948 · fact coverage@3 0.974 · 0 access leaks |

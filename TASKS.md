@@ -71,6 +71,7 @@ Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` bl
 - [x] Azure read-only checks: Pay-As-You-Go, Microsoft.CognitiveServices registered, no location policy on Demo, both models in South India (Global + Data Zone), prices verified; quota to be read in the deploy dialog
 - [x] Azure setup plan approved (chat Global Standard, embeddings Data Zone Standard, Standard pay-per-token only)
 - [x] Step 1: offline cost guards (daily cap with reserve/reconcile, retry and concurrency accounting, output cap, reasoning effort, usage ledger + `ai-usage.ps1`) — 15 + 2 tests
+- [x] Public release (2026-12-03): history rewritten locally (noreply author/committer email, old fixed demo passwords removed, HEAD tree byte-identical), GitHub repo recreated and pushed normally, repo made public. Old commit URLs return 404 signed out. Documented backend unit-test totals corrected to 142 (earlier totals were miscounted).
 - [ ] Step 2: create empty Azure OpenAI resource in Demo / South India (manual, guided)
 - [ ] Step 3: read quota in deploy dialog, deploy both models with low TPM (manual, guided)
 - [ ] Step 4: tag-filtered $5 budget alert (manual, if permitted)
