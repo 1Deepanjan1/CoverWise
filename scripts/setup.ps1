@@ -21,13 +21,21 @@ if (-not (Test-Path (Join-Path $Root '.env'))) {
     $content = Get-Content (Join-Path $Root '.env.example') -Raw -Encoding UTF8
     $content = $content -replace 'JWT_SECRET=.*', "JWT_SECRET=$(New-Secret)"
     $content = $content -replace 'INTERNAL_SERVICE_TOKEN=.*', "INTERNAL_SERVICE_TOKEN=$(New-Secret)"
-    $content = $content -replace 'ADMIN_PASSWORD=.*', 'ADMIN_PASSWORD=<random-per-install>'
-    $content = $content -replace 'DEMO_PASSWORD=.*', 'DEMO_PASSWORD=<random-per-install>'
+    # Demo passwords are random per install (never a fixed value in the repository); they meet the
+    # app's password rule (8+ characters, a letter and a digit).
+    function New-DemoPassword([string]$Prefix) { & $Py -c "import secrets; print('$Prefix-' + secrets.token_urlsafe(9) + '7')" }
+    $adminPw = New-DemoPassword 'Admin'
+    $demoPw = New-DemoPassword 'Demo'
+    $content = $content -replace 'ADMIN_PASSWORD=.*', "ADMIN_PASSWORD=$adminPw"
+    $content = $content -replace 'DEMO_PASSWORD=.*', "DEMO_PASSWORD=$demoPw"
     foreach ($k in 'POSTGRES_SUPERUSER', 'AUTH_DB', 'CUSTOMER_DB', 'CATALOG_DB', 'QUOTE_DB', 'POLICY_DB', 'PAYMENT_DB', 'CLAIMS_DB', 'NOTIFICATION_DB') {
         $content = $content -replace "$($k)_PASSWORD=.*", "$($k)_PASSWORD=$(New-Secret)"
     }
     # UTF-8 without BOM (Windows PowerShell 5.1's -Encoding utf8 would add one).
     [System.IO.File]::WriteAllText((Join-Path $Root '.env'), $content, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "== Local demo logins (stored only in .env):" -ForegroundColor Cyan
+    Write-Host "   admin@coverwise.test / $adminPw"
+    Write-Host "   demo@coverwise.test  / $demoPw"
 } else {
     Write-Host "== .env already exists (left unchanged)" -ForegroundColor Yellow
 }

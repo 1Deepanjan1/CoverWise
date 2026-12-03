@@ -1,41 +1,69 @@
-# CoverWise — Insurance Marketplace (microservices MVP)
+# CoverWise — Insurance Marketplace with an AI Policy Assistant
 
-CoverWise is a **fictional** insurance marketplace, inspired by aggregator sites, where customers browse, compare, quote, buy and claim against health, life, motor and travel plans from multiple (fictional) providers. Administrators manage the catalog and review claims. All companies, plans, people and payments are made up; payments are simulated.
+CoverWise is a **fictional** insurance marketplace, inspired by aggregator sites, where customers browse, compare, quote, buy and claim against health, life, motor and travel plans from multiple (fictional) providers. Administrators manage the catalog and review claims. The `feature/enterprise-ai` branch adds an **AI Policy Assistant** that answers coverage questions from policy documents, with page citations.
 
-- 8 FastAPI microservices + an API Gateway, React/Vite frontend
-- JWT auth (Argon2id password hashing), role-based access, ownership checks
-- Database-per-service (SQLite natively, PostgreSQL in containers)
-- Docs: [ARCHITECTURE.md](ARCHITECTURE.md) · [AGENT.md](AGENT.md) · [HARNESS.md](HARNESS.md) · [TASKS.md](TASKS.md)
+All companies, plans, people, documents and payments are made up. Payments are simulated with test cards.
+
+- **Core platform:** 8 FastAPI microservices, an API Gateway and a React/Vite frontend
+- **AI Phase 1:** 2 more services (`document-service`, `rag-service`) plus a shared `coverwise_ai` library
+- **Security:** JWT auth (Argon2id hashing), role-based access, ownership checks, one database per service
+- **Docs:** [ARCHITECTURE.md](ARCHITECTURE.md) · [AGENT.md](AGENT.md) · [HARNESS.md](HARNESS.md) · [TASKS.md](TASKS.md) · [Enterprise AI architecture & roadmap](docs/enterprise-ai-architecture.html) · [architecture diagram](docs/coverwise-enterprise-architecture.png)
+
+## Status
+| Area | Status |
+|---|---|
+| Core marketplace: register/login, profile, catalog, compare, quotes, purchase, simulated payments, claims, notifications, admin | ✅ Implemented and tested |
+| AI Phase 1: document upload and ingestion, hybrid retrieval (vector + keyword), Policy Assistant with citations, Knowledge base admin | ✅ Implemented and tested **offline** with deterministic fake AI providers |
+| pgvector (PostgreSQL 16 + HNSW + full-text) code path | ✅ Verified in an isolated test container (23/23 tests) |
+| Azure OpenAI cost guards: daily token cap, retry and concurrency accounting, output cap | ✅ Implemented and tested offline |
+| **Real Azure OpenAI** (gpt-5.4-mini + text-embedding-3-small) | ⏳ **Pending.** Code is ready; the Azure resource and deployments haven't been created yet |
+| AI Phases 2–5 (agentic claims assistant, Redis, AI security/evaluation, AKS/CI/CD) | 📋 Planned. See the [roadmap](docs/enterprise-ai-architecture.html#roadmap) |
+
+## Architecture
+```
+React (Vite) :5173 ──► API Gateway :8000 ──► auth :8001  customer :8002  catalog :8003  quote :8004
+                       (CORS, JWT check,      policy :8005  payment :8006  claims :8007  notification :8008
+                        routing, /internal    document :8009 (PDF upload, extraction, chunking)
+                        blocked, SSE)         rag :8010 (knowledge index, hybrid search, Policy Assistant)
+Each service owns its database: SQLite files locally, PostgreSQL (+ pgvector for rag) in containers.
+```
+Full details: [ARCHITECTURE.md](ARCHITECTURE.md) (§15 covers the AI services).
 
 ## Technology stack
 | Layer | Tech |
 |---|---|
 | Frontend | React 18, Vite 6, React Router, plain CSS, Vitest, ESLint |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2, Pydantic v2, PyJWT, pwdlib (Argon2id), httpx, Pytest, Ruff |
-| Data | SQLite (native, one file per service) · PostgreSQL 16 (Docker Compose) |
-| Ops | PowerShell scripts, Dockerfiles, Docker Compose |
-
-## ⚠️ Docker limitation on this machine
-Docker Desktop is installed but cannot start here: **"Virtualization support not detected"** (Windows Server 2022 without nested virtualization). No PostgreSQL administrator credentials are available either, and the preinstalled PostgreSQL 16 on port 5432 is intentionally **left untouched**.
-
-Therefore the app runs **natively**: each service is a Uvicorn process with its **own SQLite database** (`data/<service>.db`), and the frontend runs on the Vite dev server. All Dockerfiles and `docker-compose.yml` (PostgreSQL, one database + restricted user per service) are kept and ready for a host with virtualization.
+| AI | `openai` SDK (Azure OpenAI), pgvector, pypdf, pdfplumber, numpy; deterministic fake providers for offline use |
+| Data | SQLite (local, one file per service, FTS5 for keyword search) · PostgreSQL 16 + pgvector (containers) |
+| Ops | PowerShell harness scripts, Dockerfiles, Docker Compose |
 
 ## Prerequisites
 - Windows PowerShell 5.1+
 - Python **3.12** (via `py -3.12`)
 - Node.js 20+ and npm
-- Git (optional)
-- Docker Desktop + Compose — only for containerized mode
+- Git
+- Docker + Compose, only for containerized mode or the pgvector test stack
 
-## Local setup (native)
+No Azure account is needed for local development or the tests.
+
+## Local setup (native, no Docker needed)
 ```powershell
 .\scripts\setup.ps1
 ```
-Creates `.venv`, installs Python deps, creates `.env` from `.env.example` with freshly generated secrets, and runs `npm install` in `frontend/`.
+This:
+- creates `.venv` and installs the Python dependencies;
+- runs `npm install` in `frontend/`;
+- creates a **git-ignored** `.env` from `.env.example` with freshly generated secrets **and random demo passwords**, printing the demo logins once.
+
+Each service runs as a Uvicorn process with its own SQLite database (`data/<service>.db`); the frontend runs on the Vite dev server.
 
 ## Start / stop / monitor
 ```powershell
 .\scripts\start.ps1
+```
+```powershell
+.\scripts\seed-knowledge.ps1
 ```
 ```powershell
 .\scripts\status.ps1 -Watch
@@ -43,33 +71,51 @@ Creates `.venv`, installs Python deps, creates `.env` from `.env.example` with f
 ```powershell
 .\scripts\stop.ps1
 ```
-Logs: `logs\<service>.log` (JSON) and `logs\<service>.err.log`. To reset all data: stop, then delete the `data` folder (it is recreated and re-seeded on start).
+`seed-knowledge.ps1` uploads the 18 fictional policy PDFs in `data-seed/knowledge/` so the assistant has documents to answer from.
+
+Logs are in `logs\<service>.log` (JSON) and `logs\<service>.err.log`. To reset all data, stop the stack and delete the `data` folder; it is recreated and re-seeded on start.
 
 ## Service URLs
 | Component | URL | Swagger / OpenAPI |
 |---|---|---|
 | Frontend | http://localhost:5173 | — |
 | API Gateway | http://localhost:8000 (`/api/...`) | http://localhost:8000/docs · `/health/services` |
-| auth-service | http://localhost:8001 | http://localhost:8001/docs |
-| customer-service | http://localhost:8002 | http://localhost:8002/docs |
-| catalog-service | http://localhost:8003 | http://localhost:8003/docs |
-| quote-service | http://localhost:8004 | http://localhost:8004/docs |
-| policy-service | http://localhost:8005 | http://localhost:8005/docs |
-| payment-service | http://localhost:8006 | http://localhost:8006/docs |
-| claims-service | http://localhost:8007 | http://localhost:8007/docs |
-| notification-service | http://localhost:8008 | http://localhost:8008/docs |
+| auth / customer / catalog / quote | :8001 / :8002 / :8003 / :8004 | `http://localhost:800X/docs` |
+| policy / payment / claims / notification | :8005 / :8006 / :8007 / :8008 | `http://localhost:800X/docs` |
+| document-service / rag-service (AI) | :8009 / :8010 | `http://localhost:8009/docs`, `http://localhost:8010/docs` |
 | PostgreSQL (compose only) | localhost:5433 | — |
 
-## Local demo credentials (fictional, local only)
-Set in `.env` by `setup.ps1`; change them there (delete `data\auth.db` to re-seed).
-
-| Role | Email | Password |
-|---|---|---|
-| Admin | `admin@coverwise.test` | `<random-per-install>` |
-| Customer | `demo@coverwise.test` | `<random-per-install>` |
+## Local demo logins (fictional, local only)
+`admin@coverwise.test` (admin) and `demo@coverwise.test` (customer). Their **passwords are random per install**: `setup.ps1` prints them, and they are stored only in your local `.env`. To show them again:
+```powershell
+Select-String -Path .env -Pattern '^(ADMIN|DEMO)_'
+```
+To change them, edit `.env`, then stop the stack, delete `data\auth.db` and start again. Never reuse demo passwords on a real deployment; set strong `ADMIN_PASSWORD` / `DEMO_PASSWORD` values in that environment's own `.env`.
 
 **Simulated payment test cards** (any future expiry, any 3-digit CVV):
 `4111 1111 1111 1111` (Visa, approved) · `5555 5555 5555 4444` (Mastercard, approved) · `4000 0000 0000 0002` (declined)
+
+## AI Policy Assistant
+Customers click **Ask CoverWise** to ask about coverage, waiting periods, exclusions and claims. Answers come only from uploaded documents, with citation chips; otherwise the assistant says the documents don't cover it. On a plan page, answers are limited to that plan's documents and the general guides. Admins upload and manage documents in **Admin › Knowledge base**.
+
+**Safeguards:**
+- Customers can only retrieve customer-visible documents.
+- Every answer is checked for valid citations.
+- Prompt-injection attempts are refused, and suspicious document text is never retrieved.
+- Personal identifiers (card, Aadhaar, PAN, email, phone) are masked before storage or caching.
+- Answers containing personal data are never cached.
+
+**AI providers.** `AI_PROVIDER=fake` (default) uses deterministic offline models, so there is no cost and no network. To use Azure OpenAI once its resource exists:
+1. Set `AI_PROVIDER=azure` and the `AZURE_OPENAI_*` variables in your local `.env`. Never commit keys.
+2. Run `.\scripts\check-azure-openai.ps1`.
+3. Restart, then run `.\scripts\seed-knowledge.ps1 -Reindex` to rebuild the embeddings.
+
+**Cost guards** (Azure only):
+- **Daily cap:** `AI_DAILY_TOKEN_LIMIT=100000` per UTC day.
+- **Shared ledger:** every attempt reserves its worst case in a ledger that all local services share, including retries and concurrent requests.
+- **Per-call limits:** 500 completion tokens, `reasoning_effort=low`, and at most 2 concurrent calls per service.
+- **When the cap is reached:** the API returns `429 AI_BUDGET_EXCEEDED` instead of calling Azure.
+- **Monitoring:** `.\scripts\ai-usage.ps1` shows today's tokens and estimated cost.
 
 ## Testing
 ```powershell
@@ -81,43 +127,56 @@ Set in `.env` by `setup.ps1`; change them there (delete `data\auth.db` to re-see
 ```powershell
 .\scripts\e2e.ps1
 ```
-`test.ps1` = unit tests (9 pytest suites + Vitest, no running stack needed). `e2e.ps1` = live contract, authorization and end-to-end journey tests against the running stack. Details in [HARNESS.md](HARNESS.md).
+```powershell
+.\scripts\ai-eval.ps1
+```
+| Script | What it runs | Last result |
+|---|---|---|
+| `lint.ps1` | Ruff + ESLint | 0 errors |
+| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 162 backend + 38 frontend passed |
+| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant | 36 passed |
+| `ai-eval.ps1` | Retrieval evaluation on 67 golden questions + an access-leak probe | recall@6 1.00, 0 leaks (fake provider) |
+| `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |
 
-## Containerized mode (hosts with virtualization)
+Details in [HARNESS.md](HARNESS.md).
+
+## Containerized mode
 ```powershell
 docker compose --env-file .env up --build -d
 ```
 ```powershell
 docker compose down
 ```
+`docker-compose.yml` runs the core platform with PostgreSQL (one database + restricted user per service). The AI services are not added to it yet. `docker-compose.ai-test.yml` is a separate, isolated stack (pgvector + test runner, localhost-only port, resource limits) used to verify the pgvector path.
+
+A live deployment of the core platform runs on an Azure VM behind Nginx with HTTPS. That host's configuration (Nginx, TLS, its `.env`) is deliberately **not** in this repository.
+
+## Project structure
+```
+api-gateway/            FastAPI gateway
+services/               auth, customer, catalog, quote, policy, payment, claims, notification,
+                        document, rag services; common/ (coverwise_common + coverwise_ai)
+frontend/               React + Vite app
+tests/                  live contract, integration, e2e and AI evaluation suites
+scripts/                PowerShell harness, knowledge seeding, Azure checks, VM test runner
+data-seed/knowledge/    fictional policy PDFs + manifest
+docs/                   enterprise AI architecture (HTML), diagrams (SVG/PNG)
+```
+
+## Security notes
+- Secrets live only in `.env` files, which are git-ignored; the committed `*.example` files contain placeholders only.
+- All data is fictional. Only fictional data may be sent to Azure OpenAI.
+- Report security issues privately to the repository owner rather than in public issues.
 
 ## Troubleshooting
 | Problem | Fix |
 |---|---|
-| `start.ps1` says a service is not healthy | Read `logs\<service>.err.log`; usually a missing `.env` (run `setup.ps1`) or a port already in use (`Get-NetTCPConnection -LocalPort 8001`) |
+| `start.ps1` says a service is not healthy | Read `logs\<service>.err.log`: usually a missing `.env` (run `setup.ps1`) or a port already in use (`Get-NetTCPConnection -LocalPort 8001`) |
 | Port 5173 busy | Another Vite/preview server is running: `.\scripts\stop.ps1` stops leftover node processes on CoverWise ports |
-| Frontend shows "cannot reach servers" | Gateway down — `.\scripts\status.ps1`, then `.\scripts\start.ps1` |
-| Demo login fails | Passwords in `.env` changed after seeding — stop, delete `data\auth.db`, start again |
-| Slow requests on Windows | Use `127.0.0.1` rather than `localhost` for service URLs (IPv6 fallback delay) — defaults already do |
+| Frontend shows "cannot reach servers" | Gateway down: `.\scripts\status.ps1`, then `.\scripts\start.ps1` |
+| Demo login fails | Passwords in `.env` changed after seeding: stop, delete `data\auth.db`, start again |
+| Assistant always says "couldn't find this" | Knowledge base is empty: run `.\scripts\seed-knowledge.ps1` with the stack running |
+| Assistant says "reached today's usage limit" | Daily Azure token cap reached (`AI_DAILY_TOKEN_LIMIT`); check `.\scripts\ai-usage.ps1` |
+| Slow requests on Windows | Use `127.0.0.1` rather than `localhost` for service URLs (IPv6 fallback delay); the defaults already do |
 | Scripts blocked by execution policy | `Set-ExecutionPolicy -Scope Process Bypass` in that PowerShell window |
-| `docker` fails with virtualization error | Expected on this host — use native mode |
-| Assistant always says "couldn't find this" | Knowledge base is empty: run `.\scripts\seed-knowledge.ps1` (stack running) |
-
-## AI Policy Assistant (Phase 1, branch `feature/enterprise-ai`)
-Customers can ask questions about plan coverage, waiting periods, exclusions and claims from the **Ask CoverWise** button. Answers come only from uploaded policy documents and show page citations, or the assistant says the documents don't cover it. Admins manage documents in **Admin › Knowledge base**.
-
-| Component | Port | Swagger |
-|---|---|---|
-| document-service | 8009 | http://localhost:8009/docs |
-| rag-service | 8010 | http://localhost:8010/docs |
-
-```powershell
-.\scripts\start.ps1
-```
-```powershell
-.\scripts\seed-knowledge.ps1
-```
-```powershell
-.\scripts\ai-eval.ps1
-```
-By default `AI_PROVIDER=fake`: deterministic offline models, so no Azure account or key is needed. To use Azure OpenAI, set `AI_PROVIDER=azure` and the `AZURE_OPENAI_*` variables in `.env` (see `.env.example`), restart, then run `.\scripts\seed-knowledge.ps1 -Reindex` to rebuild the embeddings. Details: ARCHITECTURE.md §15 and HARNESS.md §7.
+| `docker` fails with a virtualization error | The host has no virtualization support; use native mode |

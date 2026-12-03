@@ -37,7 +37,7 @@ The code is identical in both modes; only `<SERVICE>_DATABASE_URL` and `<SERVICE
 | `scripts\start.ps1 [-NoFrontend]` | Start 8 services + gateway (+ Vite) hidden in background, write `logs\pids.json`, wait for health |
 | `scripts\status.ps1 [-Watch]` | Health table of all processes (live refresh with `-Watch`) |
 | `scripts\stop.ps1` | Stop only the PIDs started by `start.ps1` (plus leftover python/node on CoverWise ports) |
-| `scripts\test.ps1 [-SkipFrontend]` | All unit suites (9 pytest suites + Vitest) |
+| `scripts\test.ps1 [-SkipFrontend]` | All unit suites (`services/common` + 12 service/gateway pytest suites + Vitest) |
 | `scripts\lint.ps1` | Ruff + ESLint |
 | `scripts\e2e.ps1` | Live suites (contract, integration/authz, e2e) — requires a running stack |
 
@@ -65,7 +65,7 @@ Rules: never skip/xfail a failing test, never weaken a security check to get gre
 | Quote breakdown showed multipliers as ₹ and duplicated totals | No type on breakdown lines | Backend tags lines `kind: amount/factor`; UI formats accordingly |
 | `.env` comments garbled after PowerShell edit | Windows PowerShell 5.1 reads/writes ANSI + BOM | setup.ps1 reads UTF-8 and writes UTF-8 without BOM |
 
-## 6. Latest validation results (2026-12-01)
+## 6. Core platform validation results (2026-12-01, before AI Phase 1; current results are in §7)
 
 | Check | Result |
 |---|---|
