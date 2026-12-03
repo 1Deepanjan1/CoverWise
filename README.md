@@ -16,7 +16,7 @@ All companies, plans, people, documents and payments are made up. Payments are s
 | AI Phase 1: document upload and ingestion, hybrid retrieval (vector + keyword), Policy Assistant with citations, Knowledge base admin | ✅ Implemented and tested **offline** with deterministic fake AI providers |
 | pgvector (PostgreSQL 16 + HNSW + full-text) code path | ✅ Verified in an isolated test container (23/23 tests) |
 | Azure OpenAI cost guards: daily token cap, retry and concurrency accounting, output cap | ✅ Implemented and tested offline |
-| **Real Azure OpenAI** (gpt-5.4-mini + text-embedding-3-small) | ⏳ **Pending.** Code is ready; the Azure resource and deployments haven't been created yet |
+| **Real Azure OpenAI** (gpt-4.1-mini + text-embedding-3-small) | ⏳ **Pending.** Code is ready; the Azure resource and deployments haven't been created yet |
 | AI Phases 2–5 (agentic claims assistant, Redis, AI security/evaluation, AKS/CI/CD) | 📋 Planned. See the [roadmap](docs/enterprise-ai-architecture.html#roadmap) |
 
 ## Architecture
@@ -113,7 +113,17 @@ Customers click **Ask CoverWise** to ask about coverage, waiting periods, exclus
 **Cost guards** (Azure only):
 - **Daily cap:** `AI_DAILY_TOKEN_LIMIT=100000` per UTC day.
 - **Shared ledger:** every attempt reserves its worst case in a ledger that all local services share, including retries and concurrent requests.
-- **Per-call limits:** 500 completion tokens, `reasoning_effort=low`, and at most 2 concurrent calls per service.
+- **Per-call limits:** 500 output tokens, and at most 2 concurrent calls per service.
+- **Worst case:** about $0.16/day if the whole cap went to gpt-4.1-mini output ($0.40 in / $1.60 out per 1M tokens, Global Standard).
+
+**Switching models** needs only `.env` changes:
+- the deployment name;
+- `AZURE_OPENAI_REASONING_EFFORT`, for reasoning models such as gpt-5.x;
+- `AZURE_OPENAI_TEMPERATURE`, for non-reasoning models;
+- `AZURE_OPENAI_TOKEN_PARAM`;
+- the `AI_PRICE_*` values.
+
+Microsoft lists gpt-4.1-mini as deprecated, retiring 2027-04-14, so plan to switch before then. See `.env.example`.
 - **When the cap is reached:** the API returns `429 AI_BUDGET_EXCEEDED` instead of calling Azure.
 - **Monitoring:** `.\scripts\ai-usage.ps1` shows today's tokens and estimated cost.
 
@@ -133,7 +143,7 @@ Customers click **Ask CoverWise** to ask about coverage, waiting periods, exclus
 | Script | What it runs | Last result |
 |---|---|---|
 | `lint.ps1` | Ruff + ESLint | 0 errors |
-| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 142 backend + 38 frontend passed |
+| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 150 backend + 38 frontend passed |
 | `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant | 36 passed |
 | `ai-eval.ps1` | Retrieval evaluation on 67 golden questions + an access-leak probe | recall@6 1.00, 0 leaks (fake provider) |
 | `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |

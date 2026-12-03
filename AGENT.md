@@ -101,6 +101,7 @@ Plan → Implement → Execute → Test → Observe (logs in `logs/`) → Fix �
 - AI features must never approve or reject claims, make payments or change policies.
 - Never log prompts, answers or document text, only ids, counts and timings.
 - Deployment names, endpoints and keys come from the environment; never hardcode them.
+- Keep the code model-agnostic. Model-specific chat parameters are set in `.env` (`AZURE_OPENAI_TOKEN_PARAM`, `AZURE_OPENAI_REASONING_EFFORT`, `AZURE_OPENAI_TEMPERATURE`) and built in one place, `coverwise_ai.settings.chat_options`. Never branch on a model name in code.
 
 **Azure cost guards (mandatory):**
 - Azure calls go only through `AzureChatModel` / `AzureEmbeddingModel`, which use `coverwise_ai.usage`. Every attempt reserves its worst-case tokens against `AI_DAILY_TOKEN_LIMIT` in a SQLite ledger shared by all local services, then records the real usage.

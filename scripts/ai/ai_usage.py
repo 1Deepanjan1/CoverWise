@@ -34,7 +34,8 @@ def main() -> int:
     print(
         f"Guards             : max {settings.max_concurrent_calls()} concurrent calls/process, "
         f"{settings.max_retries()} retry, {settings.max_completion_tokens()} completion tokens, "
-        f"reasoning effort {settings.reasoning_effort() or 'not sent'}"
+        f"cap parameter {settings.token_param()}, reasoning effort {settings.reasoning_effort() or 'not sent'}, "
+        f"temperature {settings.temperature() if settings.temperature() is not None else 'not sent'}"
     )
     return 0
 

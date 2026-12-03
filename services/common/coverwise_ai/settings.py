@@ -31,14 +31,59 @@ def max_retries() -> int:
 
 
 def max_completion_tokens() -> int:
-    """Upper bound for answer + hidden reasoning tokens per chat call."""
+    """Upper bound for output tokens per chat call (answer + hidden reasoning on reasoning models)."""
     return int(config.env("AI_MAX_COMPLETION_TOKENS", "500"))
 
 
+# ---- model-specific chat parameters (switch models with .env only, no code change) ----
+
+REASONING_EFFORTS = ("minimal", "low", "medium", "high")
+TOKEN_PARAMS = ("max_completion_tokens", "max_tokens")
+
+
 def reasoning_effort() -> str | None:
-    """gpt-5 family reasoning effort (minimal | low | medium | high). "none" = don't send the parameter."""
-    value = (config.env("AZURE_OPENAI_REASONING_EFFORT", "low") or "low").strip().lower()
-    return None if value in ("none", "off") else value
+    """Reasoning models only (gpt-5 / o-series): minimal | low | medium | high.
+
+    Not sent unless set, because non-reasoning models such as gpt-4.1-mini don't take it.
+    "none" / "off" / empty also mean "don't send".
+    """
+    value = (config.env("AZURE_OPENAI_REASONING_EFFORT", "") or "").strip().lower()
+    if value in ("", "none", "off"):
+        return None
+    if value not in REASONING_EFFORTS:
+        raise RuntimeError(f"AZURE_OPENAI_REASONING_EFFORT must be one of {', '.join(REASONING_EFFORTS)} or none")
+    return value
+
+
+def token_param() -> str:
+    """Name of the output-cap parameter: max_completion_tokens (default, current API) or max_tokens (older APIs)."""
+    value = (config.env("AZURE_OPENAI_TOKEN_PARAM", "max_completion_tokens") or "").strip().lower()
+    if value not in TOKEN_PARAMS:
+        raise RuntimeError(f"AZURE_OPENAI_TOKEN_PARAM must be one of {', '.join(TOKEN_PARAMS)}")
+    return value
+
+
+def temperature() -> float | None:
+    """Sampling temperature 0-2 for non-reasoning models; not sent unless set (reasoning models reject it)."""
+    value = config.env("AZURE_OPENAI_TEMPERATURE")
+    if value is None or value.strip().lower() in ("none", "off"):
+        return None
+    t = float(value)
+    if not 0 <= t <= 2:
+        raise RuntimeError("AZURE_OPENAI_TEMPERATURE must be between 0 and 2")
+    return t
+
+
+def chat_options(cap: int) -> dict:
+    """Model-specific request parameters for chat completions: output cap plus optional knobs."""
+    options: dict = {token_param(): cap}
+    effort = reasoning_effort()
+    if effort:
+        options["reasoning_effort"] = effort
+    temp = temperature()
+    if temp is not None:
+        options["temperature"] = temp
+    return options
 
 
 def usage_db_path() -> str:
@@ -46,11 +91,15 @@ def usage_db_path() -> str:
 
 
 def prices_per_million() -> dict[str, float]:
-    """USD per 1M tokens, defaults = South India prices verified 2026-12-02 (chat Global, embeddings Data Zone)."""
+    """USD per 1M tokens, used for cost estimates. Set AI_PRICE_* when switching models.
+
+    Defaults: gpt-4.1-mini Global Standard in South India (Azure Retail Prices API, checked 2026-12-03).
+    Embeddings: text-embedding-3-small at the $0.024 portal price, which is above the official $0.020 Global.
+    """
     return {
-        "chat_input": float(config.env("AI_PRICE_CHAT_INPUT", "0.75")),
-        "chat_cached_input": float(config.env("AI_PRICE_CHAT_CACHED_INPUT", "0.08")),
-        "chat_output": float(config.env("AI_PRICE_CHAT_OUTPUT", "4.50")),
+        "chat_input": float(config.env("AI_PRICE_CHAT_INPUT", "0.40")),
+        "chat_cached_input": float(config.env("AI_PRICE_CHAT_CACHED_INPUT", "0.10")),
+        "chat_output": float(config.env("AI_PRICE_CHAT_OUTPUT", "1.60")),
         "embedding": float(config.env("AI_PRICE_EMBEDDING", "0.024")),
     }
 

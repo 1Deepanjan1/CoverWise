@@ -16,6 +16,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
+sys.path.insert(0, str(ROOT / "services" / "common"))
+
+from coverwise_ai import settings  # noqa: E402  (same model parameters as the services)
+
 REQUIRED = [
     "AZURE_OPENAI_ENDPOINT",
     "AZURE_OPENAI_API_KEY",
@@ -45,6 +49,13 @@ def main() -> int:
     print(f"API version   : {version}")
     print(f"Deployments   : chat={chat_dep}  embeddings={emb_dep}")
     print(f"AI_PROVIDER   : {os.getenv('AI_PROVIDER', 'fake')} (must be 'azure' for the services to use Azure)")
+    # Reasoning models spend hidden tokens before answering, so they need a larger cap for the one-word reply.
+    try:
+        options = settings.chat_options(200 if settings.reasoning_effort() else 20)
+    except (RuntimeError, ValueError) as exc:
+        print(f"Invalid model settings in .env: {exc}")
+        return 2
+    print(f"Chat options  : {options}  (same as the services send)")
     client = AzureOpenAI(api_key=os.environ["AZURE_OPENAI_API_KEY"], azure_endpoint=endpoint, api_version=version)
     ok = True
 
@@ -70,7 +81,7 @@ def main() -> int:
         resp = client.chat.completions.create(
             model=chat_dep,
             messages=[{"role": "user", "content": "Reply with the single word OK."}],
-            max_completion_tokens=200,  # reasoning models also spend tokens on hidden reasoning
+            **options,
         )
         usage = resp.usage
         print(
@@ -81,8 +92,9 @@ def main() -> int:
     except (APIStatusError, OpenAIError) as exc:
         ok = False
         print(f"[chat]       FAILED: {describe(exc)}")
-        print("  Tip: if the error mentions the API version or an unsupported parameter, copy the api-version from the")
-        print("  deployment's code sample in the Foundry portal into AZURE_OPENAI_API_VERSION.")
+        print("  Tips: 'unsupported parameter reasoning_effort/temperature' -> set it to none for this model;")
+        print("  'max_completion_tokens' rejected -> AZURE_OPENAI_TOKEN_PARAM=max_tokens or a newer API version")
+        print("  (copy the api-version from the deployment's code sample in the Foundry portal).")
     return 0 if ok else 1
 
 

@@ -67,10 +67,11 @@ def _usage_from(raw) -> Usage:
 
 
 class AzureChatModel:
-    """Azure OpenAI chat completions (e.g. gpt-5.4-mini) under the daily token budget.
+    """Azure OpenAI chat completions under the daily token budget. Any chat deployment works, e.g.
+    gpt-4.1-mini (default plan) or a reasoning model such as gpt-5.4-mini.
 
-    Output is capped by AI_MAX_COMPLETION_TOKENS (answer + hidden reasoning) and reasoning effort is
-    set by AZURE_OPENAI_REASONING_EFFORT (default "low") to keep cost and latency down.
+    Output is always capped by AI_MAX_COMPLETION_TOKENS. Model-specific parameters come from .env only
+    (settings.chat_options): the output-cap parameter name, and reasoning effort / temperature only when set.
     """
 
     def __init__(self, client=None, deployment: str | None = None, budget=None) -> None:
@@ -92,10 +93,7 @@ class AzureChatModel:
 
     def _params(self, messages: list[Message], max_tokens: int) -> tuple[dict, int, int]:
         cap = min(max_tokens, settings.max_completion_tokens())
-        params = {"model": self._deployment, "messages": messages, "max_completion_tokens": cap}
-        effort = settings.reasoning_effort()
-        if effort:
-            params["reasoning_effort"] = effort
+        params = {"model": self._deployment, "messages": messages, **settings.chat_options(cap)}
         input_estimate = estimate_messages(messages)
         return params, input_estimate, input_estimate + cap
 

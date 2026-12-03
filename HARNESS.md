@@ -88,12 +88,18 @@ Rules: never skip/xfail a failing test, never weaken a security check to get gre
 | `scripts\check-azure-openai.ps1` | Two tiny Azure calls to verify endpoint, key, API version and deployments; never prints the key |
 | `scripts\ai-usage.ps1` | Today's token usage, estimated USD cost, remaining daily budget and active guards |
 
-**Azure cost guards** (`coverwise_ai/usage.py`, 15 offline tests):
-- **Daily cap:** `AI_DAILY_TOKEN_LIMIT=100000` (default), the worst case being about $0.45/day at the chat output price.
+**Azure cost guards** (`coverwise_ai/usage.py` + `settings.py`, 23 offline tests):
+- **Daily cap:** `AI_DAILY_TOKEN_LIMIT=100000` (default). The worst case is about $0.16/day if the whole limit went to gpt-4.1-mini output at $1.60/1M.
 - **Reserve, then reconcile:** each attempt reserves its worst-case tokens atomically in `data/ai-usage.db`. The ledger is shared by rag-service and document-service, so concurrent requests can't slip past the cap.
 - **Retries:** a rate-limited (429) attempt costs 0; timeouts and 5xx are charged their input estimate. There is 1 retry, and it reserves budget again.
 - **Abandoned streams:** charged their full reservation.
-- **Per-call limits:** 2 concurrent calls per process, 500 completion tokens, reasoning effort `low`.
+- **Per-call limits:** 2 concurrent calls per process, 500 output tokens.
+- **Model parameters from `.env`:**
+  - `AZURE_OPENAI_TOKEN_PARAM`: `max_completion_tokens` (default) or `max_tokens`.
+  - `AZURE_OPENAI_REASONING_EFFORT`: reasoning models only; not sent unless set.
+  - `AZURE_OPENAI_TEMPERATURE`: non-reasoning models only; not sent unless set.
+  - Invalid values fail before any Azure call.
+  - `check-azure-openai.ps1` sends the same parameters as the services.
 - **When the cap is reached:** the API returns `429 AI_BUDGET_EXCEEDED` and makes no Azure call.
 
 **Local loop (offline, `AI_PROVIDER=fake`):** `test.ps1` → `stop.ps1; start.ps1` → `seed-knowledge.ps1` → `e2e.ps1` → `ai-eval.ps1`.
@@ -111,7 +117,7 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 | Check | Result |
 |---|---|
 | Ruff / ESLint | 0 errors (11 pre-existing ESLint warnings) |
-| Backend unit tests | 142 passed (common 39 incl. 15 cost-guard tests, auth 9, customer 6, catalog 5, quote 8, policy 9, payment 10, claims 6, notification 4, document 10, rag 25, gateway 11) |
+| Backend unit tests | 150 passed (common 47 incl. 23 cost-guard tests, auth 9, customer 6, catalog 5, quote 8, policy 9, payment 10, claims 6, notification 4, document 10, rag 25, gateway 11) |
 | Frontend unit tests | 38 passed (11 new assistant/knowledge-base tests) |
 | Live suites | 36 passed (contract + health for 10 services, authz, both e2e journeys, Policy Assistant e2e) |
 | Retrieval eval | recall@6 1.00 · hit@1 0.91 · MRR 0.948 · fact coverage@3 0.974 · 0 access leaks |

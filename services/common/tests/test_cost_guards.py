@@ -21,6 +21,20 @@ class APITimeoutError(Exception):
     pass
 
 
+MODEL_VARS = (
+    "AZURE_OPENAI_REASONING_EFFORT", "AZURE_OPENAI_TOKEN_PARAM", "AZURE_OPENAI_TEMPERATURE",
+    "AI_MAX_COMPLETION_TOKENS", "AI_PRICE_CHAT_INPUT", "AI_PRICE_CHAT_CACHED_INPUT", "AI_PRICE_CHAT_OUTPUT",
+    "AI_PRICE_EMBEDDING",
+)
+
+
+@pytest.fixture(autouse=True)
+def default_model_settings(monkeypatch):
+    """Tests use the code defaults, never values from a developer's local .env."""
+    for name in MODEL_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture()
 def budget(tmp_path):
     return TokenBudget(tmp_path / "usage.db", daily_limit=1000)
@@ -115,8 +129,16 @@ def test_new_utc_day_resets_the_budget(tmp_path):
 
 def test_cost_estimate_uses_verified_prices():
     u = Usage(prompt_tokens=1_000_000, cached_tokens=200_000, completion_tokens=100_000, embedding_tokens=1_000_000)
-    # 0.8M uncached * 0.75 + 0.2M cached * 0.08 + 0.1M out * 4.50 + 1M emb * 0.024
-    assert round(u.cost_usd(), 4) == round(0.6 + 0.016 + 0.45 + 0.024, 4)
+    # gpt-4.1-mini Global: 0.8M uncached * 0.40 + 0.2M cached * 0.10 + 0.1M out * 1.60 + 1M emb * 0.024
+    assert round(u.cost_usd(), 4) == round(0.32 + 0.02 + 0.16 + 0.024, 4)
+
+
+def test_prices_can_be_overridden_when_switching_models(monkeypatch):
+    for name, value in (("AI_PRICE_CHAT_INPUT", "0.75"), ("AI_PRICE_CHAT_CACHED_INPUT", "0.08"),
+                        ("AI_PRICE_CHAT_OUTPUT", "4.50")):
+        monkeypatch.setenv(name, value)
+    u = Usage(prompt_tokens=1_000_000, completion_tokens=100_000)
+    assert round(u.cost_usd(), 4) == round(0.75 + 0.45, 4)
 
 
 # ---------------------------------------------------------------- retries
@@ -199,12 +221,13 @@ def test_concurrency_is_limited_per_process(budget, monkeypatch):
 # ---------------------------------------------------------------- Azure providers with fake clients
 
 
-def test_chat_caps_output_sets_reasoning_effort_and_records_usage(budget):
+def test_chat_defaults_suit_non_reasoning_models_and_record_usage(budget):
     client = FakeClient([chat_resp(prompt=120, completion=40, cached=20)])
-    model = AzureChatModel(client=client, deployment="gpt-54-mini", budget=budget)
+    model = AzureChatModel(client=client, deployment="gpt-41-mini", budget=budget)
     assert model.complete([{"role": "user", "content": "hello"}], max_tokens=700) == "Answer [1]."
     sent = client.calls[0]
-    assert sent["max_completion_tokens"] == 500 and sent["reasoning_effort"] == "low" and sent["model"] == "gpt-54-mini"
+    assert sent["max_completion_tokens"] == 500 and sent["model"] == "gpt-41-mini"
+    assert "reasoning_effort" not in sent and "temperature" not in sent and "max_tokens" not in sent
     t = budget.today()
     assert t["prompt_tokens"] == 120 and t["cached_tokens"] == 20 and t["completion_tokens"] == 40
     assert t["cost_usd"] > 0
@@ -218,11 +241,41 @@ def test_chat_is_refused_before_any_azure_call_when_budget_is_spent(tmp_path):
     assert client.calls == []
 
 
-def test_reasoning_effort_can_be_disabled(budget, monkeypatch):
-    monkeypatch.setenv("AZURE_OPENAI_REASONING_EFFORT", "none")
+def test_reasoning_model_settings_from_env_only(budget, monkeypatch):
+    monkeypatch.setenv("AZURE_OPENAI_REASONING_EFFORT", "LOW")
+    client = FakeClient()
+    AzureChatModel(client=client, deployment="gpt-54-mini", budget=budget).complete([{"role": "user", "content": "hi"}])
+    assert client.calls[0]["reasoning_effort"] == "low" and "temperature" not in client.calls[0]
+
+
+@pytest.mark.parametrize("value", ["none", "off", ""])
+def test_reasoning_effort_can_be_disabled(budget, monkeypatch, value):
+    monkeypatch.setenv("AZURE_OPENAI_REASONING_EFFORT", value)
     client = FakeClient()
     AzureChatModel(client=client, deployment="d", budget=budget).complete([{"role": "user", "content": "hi"}])
     assert "reasoning_effort" not in client.calls[0]
+
+
+def test_temperature_and_legacy_token_param_are_opt_in(budget, monkeypatch):
+    monkeypatch.setenv("AZURE_OPENAI_TEMPERATURE", "0.2")
+    monkeypatch.setenv("AZURE_OPENAI_TOKEN_PARAM", "max_tokens")
+    client = FakeClient()
+    AzureChatModel(client=client, deployment="d", budget=budget).complete([{"role": "user", "content": "hi"}], 900)
+    sent = client.calls[0]
+    assert sent["temperature"] == 0.2 and sent["max_tokens"] == 500 and "max_completion_tokens" not in sent
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("AZURE_OPENAI_REASONING_EFFORT", "extreme"), ("AZURE_OPENAI_TOKEN_PARAM", "max_output"),
+     ("AZURE_OPENAI_TEMPERATURE", "3")],
+)
+def test_invalid_model_settings_fail_before_any_azure_call(budget, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    client = FakeClient()
+    with pytest.raises(RuntimeError):
+        AzureChatModel(client=client, deployment="d", budget=budget).complete([{"role": "user", "content": "hi"}])
+    assert client.calls == [] and budget.today()["reserved"] == 0
 
 
 def _chunks(texts, final_usage):
