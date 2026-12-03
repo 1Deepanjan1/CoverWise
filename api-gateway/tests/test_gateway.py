@@ -67,6 +67,11 @@ def test_body_limits_per_route(client):
     assert client.post("/api/claims", content=big, headers=h).status_code == 413
     assert client.post("/api/documents", content=big, headers=h).status_code == 200
     assert client.post("/api/documents", content=b"x" * 21_500_000, headers=h).status_code == 413
+    # claim supporting documents: one 5 MB file per request, nothing larger; other claim routes stay at 1 MB
+    assert client.post("/api/claims/7/documents", content=b"x" * 5_400_000, headers=h).status_code == 200
+    r = client.post("/api/claims/7/documents", content=b"x" * 6_500_000, headers=h)
+    assert r.status_code == 413 and "5 MB" in r.json()["error"]["message"]
+    assert client.post("/api/claims/7/review", content=big, headers=h).status_code == 413
 
 
 def test_download_headers_pass_through_but_not_cookies(client):

@@ -117,11 +117,20 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 | Check | Result |
 |---|---|
 | Ruff / ESLint | 0 errors (11 pre-existing ESLint warnings) |
-| Backend unit tests | 150 passed (common 47 incl. 23 cost-guard tests, auth 9, customer 6, catalog 5, quote 8, policy 9, payment 10, claims 6, notification 4, document 10, rag 25, gateway 11) |
-| Frontend unit tests | 38 passed (11 new assistant/knowledge-base tests) |
-| Live suites | 36 passed (contract + health for 10 services, authz, both e2e journeys, Policy Assistant e2e) |
+| Backend unit tests | 181 passed (common 47 incl. 23 cost-guard tests, auth 9, customer 6, catalog 5, quote 8, policy 9, payment 10, claims 37 incl. 31 claim-document tests, notification 4, document 10, rag 25, gateway 11) |
+| Frontend unit tests | 54 passed (11 assistant/knowledge-base, 16 claim-document tests) |
+| Live suites | 37 passed (contract + health for 10 services, authz, both e2e journeys, Policy Assistant e2e, claim documents e2e) |
 | Retrieval eval | recall@6 1.00 · hit@1 0.91 · MRR 0.948 · fact coverage@3 0.974 · 0 access leaks |
 | pgvector on the Azure VM | 23 passed: PostgreSQL 16.16, pgvector 0.8.7, `ix_chunks_hnsw` + `ix_chunks_tsv` present; test stack removed; live stack untouched |
 | Not yet run | Real Azure OpenAI quality (needs the resource) |
 
 **Issues found and fixed during Phase 1:** cover blocks (title + version line) outranking real sections → dropped short "Overview" blocks (fact coverage 0.79 → 0.97); sentence splitting broke "Rs. 7,777" and then merged sentences ending in "…years." → word-boundary abbreviation rule; gateway streamed raw bytes while dropping `content-encoding` → decoded `aiter_bytes()`.
+
+## 8. Claim supporting documents harness
+| Item | Detail |
+|---|---|
+| Unit tests | `services/claims-service/tests/test_claim_documents.py` (31). Fictional documents come from `tests/docs.py`: invoice images, a text-layer PDF, a scanned PDF and malicious samples (renamed executable, active-content PDF, encrypted PDF, decompression bomb, truncated image, oversize) |
+| Real OCR | 3 tests run Tesseract on PNG, JPEG and scanned-PDF invoices. They are skipped only when Tesseract isn't installed (it is on this host and in the claims image) |
+| Live test | `tests/e2e/test_claim_documents.py`: upload through the gateway, background checks, stranger access 404, admin download/verify, claim decision stays manual, closed claim rejects uploads |
+| Configuration | `OCR_ENGINE` (`tesseract` / `none`), `TESSERACT_CMD`, `CLAIM_DOCUMENTS_DIR` (default `data/claim-documents`; Docker volume `claimdocs`) |
+| Observe | `logs/claims-service.log`: `document_uploaded`, `document_checked` (with status), `document_check_failed`. No file contents or OCR text are logged |

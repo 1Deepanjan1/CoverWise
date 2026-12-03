@@ -6,6 +6,7 @@ import KnowledgeBase from '../components/admin/KnowledgeBase.jsx';
 import PlanEditor from '../components/admin/PlanEditor.jsx';
 import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components/ui.jsx';
 import { useAsync } from '../hooks/useAsync.js';
+import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
 import { formatCurrency } from '../utils/format.js';
 
 const TABS = [
@@ -50,6 +51,7 @@ export default function Admin() {
   }, [indexing, reloadDocuments]);
   const [editing, setEditing] = useState(null); // null | 'new' | plan
   const [reviewing, setReviewing] = useState(null);
+  const reviewDocs = useClaimDocuments(reviewing?.id);
   const [busyId, setBusyId] = useState(null);
   const [actionError, setActionError] = useState(null);
 
@@ -113,6 +115,20 @@ export default function Admin() {
     claims.setData((list) => list.map((c) => (c.id === id ? updated : c)));
     setReviewing(updated.status === 'UNDER_REVIEW' ? updated : null);
   }
+
+  // Document actions inside the review dialog; errors surface next to the document.
+  const replaceDoc = (updated) =>
+    reviewDocs.setData((d) => (d ? { ...d, documents: d.documents.map((x) => (x.id === updated.id ? updated : x)) } : d));
+  const documentActions = {
+    review: async (doc, decision, note) => {
+      replaceDoc(await api.reviewClaimDocument(doc.claim_id, doc.id, decision, note));
+      reviewDocs.reload(); // refresh the claim-level summary
+    },
+    recheck: async (doc) => {
+      replaceDoc(await api.recheckClaimDocument(doc.claim_id, doc.id)); // PENDING again: the hook polls until done
+    },
+    download: (doc) => api.downloadClaimDocument(doc.claim_id, doc),
+  };
 
   const paid = (payments.data || []).filter((p) => p.status === 'SUCCESS');
   const revenue = paid.reduce((s, p) => s + Number(p.amount || 0), 0);
@@ -206,7 +222,7 @@ export default function Admin() {
       </section>
 
       {editing && <PlanEditor plan={editing === 'new' ? null : editing} providers={providers.data || []} onSave={savePlan} onClose={() => setEditing(null)} />}
-      {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} />}
+      {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} documents={reviewDocs} documentActions={documentActions} />}
     </div>
   );
 }

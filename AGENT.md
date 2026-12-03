@@ -110,3 +110,22 @@ Plan → Implement → Execute → Test → Observe (logs in `logs/`) → Fix �
 - Only fictional data may be sent to Azure OpenAI.
 
 **AI test commands:** `scripts\test.ps1` (includes `services/common` tests), `scripts\seed-knowledge.ps1`, `scripts\ai-eval.ps1` (fails if recall@6 < 0.90 or any access leak). pgvector integration: see HARNESS.md §7.
+
+## 16. Claim supporting documents (OCR checks)
+**Approved dependencies (added 2026-12-03):**
+- claims-service: `pillow`, `pypdfium2`, `pypdf`, `python-multipart`. All were already in the dev environment through `pdfplumber`.
+- The **Tesseract OCR** binary (Apache-2.0), installed through apt in the claims image and already present on this dev host.
+- No paid OCR. Azure AI Document Intelligence is a future option and needs explicit approval first.
+
+**Rules:**
+- **Uploads are untrusted.** Never relax `doc_files.validate_upload`: allow-list, signature, 5 MB, full parse, no active PDF content, no encryption. Never serve a document inline or with a client-supplied content type. Never pass file data or names to a shell.
+- **Checks are advisory:**
+  - They never change a claim's status, and never auto-approve or auto-reject.
+  - UI and API wording must not present them as proof of authenticity.
+  - Every flag needs a plain-language reason.
+- **Access:**
+  - Customers upload to and read only their own open claims.
+  - OCR text, file hash and engine details are admin-only.
+  - Customer-facing duplicate messages never reveal another customer's claim.
+- **Extensibility:** a new OCR or KYC provider goes behind `ocr.OcrEngine` or into `verification.check_document`. Don't branch on providers elsewhere.
+- **Tests:** use fictional documents only (`services/claims-service/tests/docs.py`, `tests/conftest.py::make_pdf`).

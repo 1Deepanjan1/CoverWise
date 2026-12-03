@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { createClaim, listClaims, listPolicies } from '../api/client.js';
+import { createClaim, listClaims, listPolicies, uploadClaimDocument } from '../api/client.js';
 import ClaimForm from '../components/ClaimForm.jsx';
 import ClaimTimeline from '../components/ClaimTimeline.jsx';
+import UploadResults from '../components/claims/UploadResults.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import { Alert, AsyncView, Card, EmptyState, ErrorMessage } from '../components/ui.jsx';
 import { useAsync } from '../hooks/useAsync.js';
+import { uploadSequentially } from '../utils/claimDocuments.js';
 import { formatCurrency, formatDate, humanize } from '../utils/format.js';
 
 export default function Claims() {
@@ -15,23 +17,35 @@ export default function Claims() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(null);
   const [created, setCreated] = useState(null);
+  const [uploads, setUploads] = useState([]);
+  const [uploading, setUploading] = useState(false);
 
-  async function submit(payload) {
+  async function submit(payload, files = []) {
     setPending(true);
     setError(null);
     setCreated(null);
+    setUploads([]);
+    let claim;
     try {
-      const claim = await createClaim(payload);
+      claim = await createClaim(payload);
       setCreated(claim);
       claims.setData((list) => [claim, ...(list || [])]);
-      return true;
     } catch (err) {
       setError(err);
-      return false;
-    } finally {
       setPending(false);
+      return false;
     }
+    // The claim exists now; documents are uploaded one by one and failures can be retried on the claim page.
+    if (files.length) {
+      setUploading(true);
+      await uploadSequentially(files, (file, docType) => uploadClaimDocument(claim.id, file, docType), setUploads);
+      setUploading(false);
+      claims.reload(); // refresh the timeline with the upload events
+    }
+    setPending(false);
+    return true;
   }
+  const failedUploads = uploads.filter((u) => u.status === 'failed').length;
 
   return (
     <div className="container page">
@@ -73,14 +87,30 @@ export default function Claims() {
         <aside>
           <Card>
             <h2 className="card-title" style={{ fontSize: '1.15rem' }}>Raise a new claim</h2>
-            {created && <div style={{ marginBottom: 16 }}><Alert tone="success"><p>Claim {created.claim_number} submitted. We&apos;ll notify you of every update.</p></Alert></div>}
+            {created && (
+              <div className="stack" style={{ marginBottom: 16 }}>
+                <Alert tone="success"><p>Claim {created.claim_number} submitted. We&apos;ll notify you of every update.</p></Alert>
+                <UploadResults results={uploads} />
+                {!uploading && failedUploads > 0 && (
+                  <Alert tone="warning">
+                    <p>
+                      {failedUploads === 1 ? '1 document' : `${failedUploads} documents`} could not be uploaded. Your claim is saved —{' '}
+                      <Link to={`/claims/${created.id}`}>open the claim to try again</Link>.
+                    </p>
+                  </Alert>
+                )}
+                {!uploading && uploads.length > 0 && failedUploads === 0 && (
+                  <p className="small"><Link to={`/claims/${created.id}`}>View the claim and document checks</Link></p>
+                )}
+              </div>
+            )}
             {error && <div style={{ marginBottom: 16 }}><ErrorMessage error={error} /></div>}
             <AsyncView
               state={policies}
               loadingLabel="Loading your policies…"
               empty={<EmptyState title="No active policies" message="You can claim only against an active policy." action={<Link to="/dashboard" className="btn btn-secondary">Go to dashboard</Link>} />}
             >
-              {(list) => <ClaimForm policies={list} initialPolicyId={params.get('policy')} onSubmit={submit} pending={pending} />}
+              {(list) => <ClaimForm policies={list} initialPolicyId={params.get('policy')} onSubmit={submit} pending={pending} pendingLabel={uploading ? 'Uploading documents…' : 'Submitting…'} />}
             </AsyncView>
           </Card>
         </aside>

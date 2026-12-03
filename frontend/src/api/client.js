@@ -199,6 +199,39 @@ export const getClaim = (id) => request(`/claims/${encodeURIComponent(id)}`);
 export const adminListClaims = (status) => request('/claims/admin/all', { query: { status } });
 export const reviewClaim = (id, payload) => request(`/claims/${id}/review`, { method: 'POST', body: payload });
 
+// ---- claim supporting documents ----
+const claimDocsPath = (claimId) => `/claims/${encodeURIComponent(claimId)}/documents`;
+/** Uploads one supporting document (multipart: file + doc_type). Resolves with the Document. */
+export async function uploadClaimDocument(claimId, file, docType = 'invoice') {
+  const data = new FormData();
+  data.append('file', file);
+  data.append('doc_type', docType);
+  const res = await fetchOk(claimDocsPath(claimId), { method: 'POST', body: data, headers: { Accept: 'application/json' } });
+  return res.json();
+}
+/** Resolves with {documents, summary}. */
+export const listClaimDocuments = (claimId) => request(claimDocsPath(claimId));
+/** Downloads a claim document (auth required) and saves it via a temporary object URL. */
+export async function downloadClaimDocument(claimId, doc) {
+  const res = await fetchOk(`${claimDocsPath(claimId)}/${encodeURIComponent(doc.id)}/file`);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = doc.filename || `document-${doc.id}`;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+export const reviewClaimDocument = (claimId, docId, decision, note) =>
+  request(`${claimDocsPath(claimId)}/${encodeURIComponent(docId)}/review`, {
+    method: 'POST',
+    body: note ? { decision, note } : { decision },
+  });
+export const recheckClaimDocument = (claimId, docId) =>
+  request(`${claimDocsPath(claimId)}/${encodeURIComponent(docId)}/recheck`, { method: 'POST' });
+
 // ---- notifications ----
 export const listNotifications = () => request('/notifications');
 export const getUnreadCount = () => request('/notifications/unread-count');

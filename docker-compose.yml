@@ -99,6 +99,9 @@ services:
     environment:
       <<: *service-env
       CLAIMS_DATABASE_URL: postgresql+psycopg://cw_claims:${CLAIMS_DB_PASSWORD}@postgres:5432/coverwise_claims
+      CLAIM_DOCUMENTS_DIR: /data/claim-documents
+    volumes:
+      - claimdocs:/data/claim-documents   # uploaded claim documents persist across rebuilds
     ports: ["8007:8007"]
 
   notification-service:
@@ -136,3 +139,4 @@ services:
 
 volumes:
   pgdata:
+  claimdocs:

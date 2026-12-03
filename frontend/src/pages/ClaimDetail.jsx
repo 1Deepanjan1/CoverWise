@@ -1,14 +1,50 @@
 import { Link, useParams } from 'react-router-dom';
-import { getClaim } from '../api/client.js';
+import { downloadClaimDocument, getClaim, uploadClaimDocument } from '../api/client.js';
 import ClaimTimeline from '../components/ClaimTimeline.jsx';
+import ClaimDocumentList from '../components/claims/ClaimDocumentList.jsx';
+import ClaimDocumentUploader from '../components/claims/ClaimDocumentUploader.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import { AsyncView, Card } from '../components/ui.jsx';
 import { useAsync } from '../hooks/useAsync.js';
+import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
+import { DOCUMENT_UPLOAD_STATUSES, MAX_CLAIM_DOCUMENTS } from '../utils/claimDocuments.js';
 import { formatCurrency, formatDate, formatDateTime, humanize } from '../utils/format.js';
+
+function DocumentsSection({ claim, docs, onUploaded }) {
+  return (
+    <section aria-labelledby="claim-docs" style={{ marginTop: 24 }}>
+      <h2 id="claim-docs" style={{ fontSize: '1.05rem' }}>Supporting documents</h2>
+      <AsyncView state={docs} loadingLabel="Loading documents…" isEmpty={(d) => !d}>
+        {({ documents, summary }) => {
+          const remaining = MAX_CLAIM_DOCUMENTS - documents.length;
+          const canUpload = DOCUMENT_UPLOAD_STATUSES.includes(claim.status) && remaining > 0;
+          return (
+            <div className="stack">
+              <ClaimDocumentList
+                documents={documents}
+                summary={summary}
+                onDownload={(doc) => downloadClaimDocument(claim.id, doc)}
+                emptyMessage={canUpload ? 'Attach invoices, bills or reports to help us process your claim faster.' : 'No documents were attached to this claim.'}
+              />
+              {canUpload && (
+                <ClaimDocumentUploader
+                  remaining={remaining}
+                  onUpload={(file, docType) => uploadClaimDocument(claim.id, file, docType)}
+                  onFinished={onUploaded}
+                />
+              )}
+            </div>
+          );
+        }}
+      </AsyncView>
+    </section>
+  );
+}
 
 export default function ClaimDetail() {
   const { id } = useParams();
   const claim = useAsync(() => getClaim(id), [id]);
+  const docs = useClaimDocuments(id);
   return (
     <div className="container page">
       <p className="small"><Link to="/claims">← All claims</Link></p>
@@ -39,6 +75,7 @@ export default function ClaimDetail() {
                   <p>{c.admin_remarks}</p>
                 </>
               )}
+              <DocumentsSection claim={c} docs={docs} onUploaded={() => { docs.reload(); claim.reload(); }} />
             </Card>
             <Card as="aside">
               <h2 className="card-title" style={{ fontSize: '1.1rem' }}>Status timeline</h2>

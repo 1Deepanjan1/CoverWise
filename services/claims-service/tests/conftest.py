@@ -8,7 +8,10 @@ sys.path.insert(0, str(SERVICE_DIR))
 
 from coverwise_common.testing import setup_test_env  # noqa: E402
 
-setup_test_env("claims")
+_tmp = setup_test_env("claims")
+import os  # noqa: E402
+
+os.environ["CLAIM_DOCUMENTS_DIR"] = str(_tmp / "claim-documents")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -23,12 +26,14 @@ class FakePolicies:
         self.policies = {}
         self.notifications = []
 
-    def add(self, pid, user_id=5, status="ACTIVE"):
+    def add(self, pid, user_id=5, status="ACTIVE", insured_name="Asha Verma"):
         today = date.today()
         self.policies[pid] = {
             "id": pid,
             "user_id": user_id,
             "status": status,
+            "insured_name": insured_name,
+            "nominee_name": None,
             "policy_number": f"CW-HLT-2026-{pid:06d}",
             "plan_name": "Aster Care Plus",
             "category": "health",

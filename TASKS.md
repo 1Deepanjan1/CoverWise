@@ -81,3 +81,21 @@ Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` bl
 - [ ] Step 4: tag-filtered $5 budget alert (manual, if permitted)
 - [ ] Step 5: local `.env` only → connectivity check → re-index → evaluation (real models)
 - [ ] Commit/merge/push decisions (awaiting approval)
+
+## Claim supporting documents + automatic checks (2026-12-03, local only)
+- [x] claims-service:
+  - upload API (PDF/JPG/JPEG/PNG, ≤ 5 MB, ≤ 5 per claim) with hardened validation;
+  - local storage (Docker volume `claimdocs`), metadata table `claim_documents`.
+- [x] Local OCR (pdfium text layer + Tesseract) behind an `OcrEngine` interface; the `none` fallback sends documents to manual review.
+- [x] Extraction:
+  - fields: name, invoice number, date, amount, provider;
+  - cross-checks: policy name/nominee, policy start, incident date, sum insured, duplicate file or invoice, billed total vs. claimed;
+  - statuses: PENDING / CHECKS_PASSED / MANUAL_REVIEW / FLAGGED, each finding with a reason.
+- [x] Admin: view, download, OCR preview, verify or reject per document, re-run checks. Claim approval and rejection stay manual; checks never change claim status.
+- [x] Gateway: 6 MB body limit only on `/claims/{id}/documents`. Compose: volume plus Tesseract in the claims image.
+- [x] Frontend:
+  - claim form uploads, document list with status polling, add-documents uploader;
+  - admin document review panel, attention notice (never blocks decisions).
+- [x] Tests: 31 backend, 16 frontend, 1 live e2e. Docs: ARCHITECTURE §16, AGENT §16, HARNESS §8, README.
+- [ ] Future (needs approval): Azure AI Document Intelligence engine, Azure Blob storage, KYC checks.
+- [ ] Containers not built here (no Docker on this host). Build and test on the VM before any deployment.

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { formatCover, todayISO } from '../utils/format.js';
+import { MAX_CLAIM_DOCUMENTS } from '../utils/claimDocuments.js';
 import { hasErrors } from '../utils/validation.js';
+import ClaimFilePicker from './claims/ClaimFilePicker.jsx';
 import { Button, FormField } from './ui.jsx';
 
 export const CLAIM_TYPES = ['hospitalization', 'accident', 'theft', 'death', 'trip_cancellation', 'baggage_loss', 'medical', 'other'];
@@ -36,7 +38,8 @@ function validate(v, policies) {
   return errs;
 }
 
-export default function ClaimForm({ policies, initialPolicyId, onSubmit, pending }) {
+/** onSubmit(payload, files) where files is [{key, file, docType}] to upload after the claim is created. */
+export default function ClaimForm({ policies, initialPolicyId, onSubmit, pending, pendingLabel = 'Submitting…' }) {
   const [v, setV] = useState({
     policy_id: initialPolicyId && policies.some((p) => String(p.id) === String(initialPolicyId)) ? String(initialPolicyId) : policies[0] ? String(policies[0].id) : '',
     claim_type: '',
@@ -45,6 +48,7 @@ export default function ClaimForm({ policies, initialPolicyId, onSubmit, pending
     description: '',
   });
   const [errors, setErrors] = useState({});
+  const [files, setFiles] = useState([]);
   const change = (e) => setV((cur) => ({ ...cur, [e.target.name]: e.target.value }));
   const blur = (e) => setErrors((er) => ({ ...er, [e.target.name]: validate(v, policies)[e.target.name] }));
 
@@ -59,8 +63,11 @@ export default function ClaimForm({ policies, initialPolicyId, onSubmit, pending
       incident_date: v.incident_date,
       amount_claimed: Number(v.amount_claimed),
       description: v.description.trim(),
-    });
-    if (ok) setV((cur) => ({ ...cur, claim_type: '', incident_date: '', amount_claimed: '', description: '' }));
+    }, files);
+    if (ok) {
+      setV((cur) => ({ ...cur, claim_type: '', incident_date: '', amount_claimed: '', description: '' }));
+      setFiles([]);
+    }
   }
 
   return (
@@ -91,7 +98,8 @@ export default function ClaimForm({ policies, initialPolicyId, onSubmit, pending
       <FormField label="What happened?" error={errors.description} hint={`${v.description.trim().length}/2000 characters`}>
         <textarea name="description" maxLength={2000} value={v.description} onChange={change} onBlur={blur} />
       </FormField>
-      <Button type="submit" loading={pending}>{pending ? 'Submitting…' : 'Submit claim'}</Button>
+      <ClaimFilePicker items={files} onChange={setFiles} max={MAX_CLAIM_DOCUMENTS} disabled={pending} />
+      <Button type="submit" loading={pending}>{pending ? pendingLabel : 'Submit claim'}</Button>
     </form>
   );
 }

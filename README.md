@@ -14,6 +14,7 @@ All companies, plans, people, documents and payments are made up. Payments are s
 |---|---|
 | Core marketplace: register/login, profile, catalog, compare, quotes, purchase, simulated payments, claims, notifications, admin | ✅ Implemented and tested |
 | AI Phase 1: document upload and ingestion, hybrid retrieval (vector + keyword), Policy Assistant with citations, Knowledge base admin | ✅ Implemented and tested **offline** with deterministic fake AI providers |
+| Claim supporting documents: upload (PDF/JPG/PNG), local OCR (Tesseract) checks, flags with reasons, admin verification | ✅ Implemented and tested locally (no cloud services, no cost) |
 | pgvector (PostgreSQL 16 + HNSW + full-text) code path | ✅ Verified in an isolated test container (23/23 tests) |
 | Azure OpenAI cost guards: daily token cap, retry and concurrency accounting, output cap | ✅ Implemented and tested offline |
 | **Real Azure OpenAI** (gpt-4.1-mini + text-embedding-3-small) | ⏳ **Pending.** Code is ready; the Azure resource and deployments haven't been created yet |
@@ -44,6 +45,10 @@ Full details: [ARCHITECTURE.md](ARCHITECTURE.md) (§15 covers the AI services).
 - Node.js 20+ and npm
 - Git
 - Docker + Compose, only for containerized mode or the pgvector test stack
+- Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) 5.x for claim-document checks. It is free and local.
+  - On Windows it's found in `C:\Program Files\Tesseract-OCR` or on `PATH`; otherwise set `TESSERACT_CMD`.
+  - Without it, uploaded documents simply go to manual review.
+  - The claims Docker image installs it automatically.
 
 No Azure account is needed for local development or the tests.
 
@@ -95,6 +100,29 @@ To change them, edit `.env`, then stop the stack, delete `data\auth.db` and star
 **Simulated payment test cards** (any future expiry, any 3-digit CVV):
 `4111 1111 1111 1111` (Visa, approved) · `5555 5555 5555 4444` (Mastercard, approved) · `4000 0000 0000 0002` (declined)
 
+## Claim supporting documents
+**Customers:**
+- Attach up to **5 documents** (PDF, JPG, JPEG or PNG, **≤ 5 MB each**) when submitting a claim, or later while it is open.
+- See each document's status: *Checking…*, *Checks passed*, *Manual review* or *Flagged*, with the reasons.
+
+**Automatic checks** (local, free):
+- The claims service reads text from the PDF text layer, or with Tesseract OCR for scans and photos.
+- It extracts the patient/customer name, invoice number, date, provider and billed amount.
+- It cross-checks them against the policy and claim: name, policy start, incident date, sum insured, billed total vs. claimed.
+- It detects duplicate files and reused invoice numbers across claims.
+
+**Admins** (**Admin › Claims**):
+- View and download every document, with the extracted data, findings and OCR text.
+- Mark documents verified or rejected, or re-run the checks.
+- Approve or reject the claim as before.
+
+**Safeguards:**
+- The checks **never decide a claim** and are **not proof of authenticity**.
+- Every upload is validated: type allow-list, file signature, size, full parse, no scripts/embedded files/encryption in PDFs.
+- Files are stored under random names (Docker volume `claimdocs` in containers) and always downloaded as attachments.
+
+Details: [ARCHITECTURE.md §16](ARCHITECTURE.md).
+
 ## AI Policy Assistant
 Customers click **Ask CoverWise** to ask about coverage, waiting periods, exclusions and claims. Answers come only from uploaded documents, with citation chips; otherwise the assistant says the documents don't cover it. On a plan page, answers are limited to that plan's documents and the general guides. Admins upload and manage documents in **Admin › Knowledge base**.
 
@@ -143,8 +171,8 @@ Microsoft lists gpt-4.1-mini as deprecated, retiring 2027-04-14, so plan to swit
 | Script | What it runs | Last result |
 |---|---|---|
 | `lint.ps1` | Ruff + ESLint | 0 errors |
-| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 150 backend + 38 frontend passed |
-| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant | 36 passed |
+| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 181 backend + 54 frontend passed |
+| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant and claim documents | 37 passed |
 | `ai-eval.ps1` | Retrieval evaluation on 67 golden questions + an access-leak probe | recall@6 1.00, 0 leaks (fake provider) |
 | `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |
 

@@ -86,7 +86,7 @@ Solid arrows = public traffic through the gateway. Dotted = synchronous service-
 | quote-service | 8004 | quotes | Premium engine, quote lifecycle, plan comparison | Create policies |
 | policy-service | 8005 | policies | Purchase from quote, activation, renewal, cancellation | Take payments |
 | payment-service | 8006 | payments | Simulated card payments, idempotency, history, activation retry | Change policy data directly |
-| claims-service | 8007 | claims, claim_events | Claim submission, tracking, admin review | Pay claims out |
+| claims-service | 8007 | claims, claim_events, claim_documents (+ document files) | Claim submission, tracking, supporting documents with automatic checks (local OCR), admin review | Pay claims out; decide claims automatically |
 | notification-service | 8008 | notifications | Store/list/mark-read notifications | Send email/SMS |
 
 ## 5. Technology stack and justification
@@ -121,7 +121,7 @@ All tables have `id INTEGER PK` and `created_at TIMESTAMP`. Cross-service refere
 | quote (`quote.db` / `coverwise_quote`) | quotes | quote_number UNIQUE, user_id, plan_id, plan/provider/category snapshot, inputs JSON, sum_insured, term_years, annual_premium, tax_amount, total_premium, breakdown JSON, status (`ACTIVE`/`USED`), valid_until |
 | policy (`policy.db` / `coverwise_policy`) | policies | policy_number UNIQUE, user_id, quote_id UNIQUE (nullable for renewals), plan snapshot, insured_name, nominee_name, sum_insured, premium_amount, term_years, status (`PENDING_PAYMENT`/`ACTIVE`/`CANCELLED`/`EXPIRED`), start_date, end_date, renewal_of, activated_at |
 | payment (`payment.db` / `coverwise_payment`) | payments | transaction_ref UNIQUE, idempotency_key UNIQUE, user_id, policy_id, amount, currency, status (`SUCCESS`/`FAILED`), activation_status (`PENDING_ACTIVATION`/`ACTIVATED`/`NOT_APPLICABLE`), card_last4, card_brand, failure_reason; **partial UNIQUE (policy_id) WHERE status='SUCCESS'** |
-| claims (`claims.db` / `coverwise_claims`) | claims | claim_number UNIQUE, user_id, policy_id, policy snapshot, claim_type, incident_date, amount_claimed, amount_approved, description, status, admin_remarks, updated_at |
+| claims (`claims.db` / `coverwise_claims`) | claims | claim_number UNIQUE, user_id, policy_id, policy snapshot, claim_type, incident_date, amount_claimed, amount_approved, description, status, admin_remarks, updated_at · **claim_documents:** claim_id, user_id, doc_type, filename, content_type, size_bytes, sha256, storage_key, verification_status, ocr_engine, extracted (JSON), findings (JSON), ocr_text, review_decision, review_note · files in `CLAIM_DOCUMENTS_DIR` (Docker volume `claimdocs`) |
 | | claim_events | claim_id FK, status, note, actor_role |
 | notification (`notification.db` / `coverwise_notification`) | notifications | user_id, type, title, message, reference, is_read |
 
@@ -166,6 +166,10 @@ Public base URL: `http://localhost:8000/api`. The gateway maps `/api/<prefix>/�
 | | GET `/claims`, GET `/claims/{id}` | C | Own claims (+ events timeline) |
 | | GET `/claims/admin/all?status=` | A | Review queue |
 | | POST `/claims/{id}/review` | A | `{action: start_review|approve|reject, amount_approved?, remarks}` |
+| | POST `/claims/{id}/documents` | C (owner) | multipart `file` (PDF/JPG/JPEG/PNG, ≤ 5 MB, ≤ 5 per claim) + `doc_type`; open claims only |
+| | GET `/claims/{id}/documents` | C (owner) / A | `{documents, summary}`; admins also get sha256, OCR engine and text preview |
+| | GET `/claims/{id}/documents/{doc_id}/file` | C (owner) / A | Download (always `attachment`, `nosniff`, `no-store`) |
+| | POST `/claims/{id}/documents/{doc_id}/review`, `/recheck` | A | `{decision: VERIFIED|REJECTED, note}` (note required to reject); re-run checks |
 | notification | GET `/notifications`, GET `/notifications/unread-count` | C | Own notifications |
 | | POST `/notifications/{id}/read`, POST `/notifications/read-all` | C | Mark read |
 | | POST `/internal/notifications` | I | Create notification |
@@ -249,7 +253,7 @@ stateDiagram-v2
     APPROVED --> [*]
     REJECTED --> [*]
 ```
-Every transition appends a `claim_events` row (timeline) and sends a notification to the customer.
+Every transition appends a `claim_events` row (timeline) and sends a notification to the customer. Document uploads and admin document decisions also add timeline entries, but **automatic document checks never change the claim's status**. Approving or rejecting is always a manual admin action (§16).
 
 ## 11. Security architecture
 - **Secrets:** only via environment (`.env`, git-ignored); `.env.example` has placeholders; `scripts/setup.ps1` generates random local secrets.
@@ -262,6 +266,14 @@ Every transition appends a `claim_events` row (timeline) and sends a notificatio
 - **Internal APIs:** `X-Internal-Token`, blocked at gateway.
 - **Payments:** simulated; only published test card numbers accepted; full card number and CVV are never stored or logged (only last 4 + brand).
 - **Logs/errors:** structured logs exclude bodies, passwords, tokens; 500 responses are generic with a `request_id` for correlation.
+- **File uploads (claim documents):**
+  - Extension allow-list plus file-signature check.
+  - 5 MB cap per file, enforced at the gateway and in the service.
+  - Full parse: Pillow with pixel limits, pdfium page limit.
+  - PDFs with JavaScript, launch/submit actions, embedded files or encryption are rejected.
+  - Files are stored under random keys outside the web root.
+  - Downloads are attachments with the server-detected content type.
+  - Tesseract is called without a shell.
 - **Data:** fictional data only.
 
 ## 12. Error-handling strategy
@@ -355,3 +367,34 @@ Gateway routes added: `/api/documents/*` → document-service (20 MB body limit 
 
 ### 15.5 Providers
 `AI_PROVIDER=fake` (default) uses deterministic hashed bag-of-words embeddings and a quoting fake chat model, so every test and local run works offline. `AI_PROVIDER=azure` uses Azure OpenAI (`AZURE_OPENAI_*` variables; planned deployments `gpt-4.1-mini` (2025-04-14, Global Standard; Microsoft lists it as deprecated, retiring 2027-04-14) and `text-embedding-3-small` in South India). Models are switched through `.env` only. The chat deployment name, output-cap parameter, reasoning effort (reasoning models only) and temperature are environment settings, so moving to a successor model needs no code change. Redis, reranking, Prompt Shields and Azure Blob Storage are later phases.
+
+## 16. Claim supporting documents and automatic checks
+
+Customers attach up to 5 supporting documents (PDF, JPG, JPEG, PNG; ≤ 5 MB each) to an open claim. The **claims-service** owns them: it already owns the claim and the ownership rules, so no new service is added.
+
+| Part | Where | Notes |
+|---|---|---|
+| Upload validation | `claims-service/app/doc_files.py` | Allow-list, signature, size, full parse (Pillow / pdfium / pypdf structure), active-content and encryption rejection, safe file names |
+| Storage | `LocalBlobStore` (shared `coverwise_ai.storage`) at `CLAIM_DOCUMENTS_DIR` | Random keys `claims/<claim>/<hex>.<ext>`. Persistent Docker volume `claimdocs`. Metadata in the claims database (PostgreSQL in containers) |
+| Text extraction | `app/ocr.py` | `OCR_ENGINE=tesseract` (default, local and free): PDF text layer via pdfium, otherwise Tesseract OCR (max 5 pages). `none` → manual review. Future engines (e.g. Azure AI Document Intelligence) implement the same `extract()` method |
+| Checks | `app/verification.py` (pure functions) | Extracts name, invoice number, date, billed amount and provider, then cross-checks against the policy (insured/nominee name, start date, sum insured), the claim (incident date) and every other document (identical file, reused invoice number) |
+| Processing | FastAPI background task after upload; admins can re-run it | Any failure → `MANUAL_REVIEW` with a reason; nothing is lost |
+
+**Statuses (automatic):**
+- `PENDING`: checks are running.
+- `CHECKS_PASSED`: nothing inconsistent found.
+- `MANUAL_REVIEW`: information is missing or unreadable.
+- `FLAGGED`: something contradicts the policy, the claim or another document.
+
+Every finding has a code, a severity and a plain-language reason. The claim-level summary also compares the billed total with the claimed amount.
+
+**Admin decision (manual):** `VERIFIED` or `REJECTED` per document, with a note.
+
+**Guardrails:**
+- Checks are advisory and never prove authenticity; the UI says so.
+- They never change the claim's status, and approval or rejection stays an admin action.
+- Customers see only their own documents and findings. The OCR text, hash and engine are admin-only.
+
+**Future integration points:**
+- Swap the OCR engine (Azure AI Document Intelligence prebuilt invoice model) or the blob store (Azure Blob Storage) behind the existing interfaces.
+- Add a KYC check as another finding source in `check_document`.

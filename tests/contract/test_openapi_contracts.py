@@ -53,6 +53,11 @@ EXPECTED = {
         ("get", "/claims/{claim_id}"),
         ("get", "/claims/admin/all"),
         ("post", "/claims/{claim_id}/review"),
+        ("post", "/claims/{claim_id}/documents"),
+        ("get", "/claims/{claim_id}/documents"),
+        ("get", "/claims/{claim_id}/documents/{doc_id}/file"),
+        ("post", "/claims/{claim_id}/documents/{doc_id}/review"),
+        ("post", "/claims/{claim_id}/documents/{doc_id}/recheck"),
     },
     "notification": {
         ("get", "/notifications"),

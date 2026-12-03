@@ -18,7 +18,25 @@ const TONES = {
   PROCESSING: 'warning',
   FAILED: 'danger',
   REJECTED: 'danger',
+  // claim supporting documents
+  PENDING: 'info',
+  CHECKS_PASSED: 'accent',
+  MANUAL_REVIEW: 'warning',
+  FLAGGED: 'danger',
+  VERIFIED: 'success',
 };
+
+const LABELS = {
+  PENDING: 'Checking…',
+  CHECKS_PASSED: 'Checks passed',
+  MANUAL_REVIEW: 'Manual review',
+  FLAGGED: 'Flagged',
+  VERIFIED: 'Verified',
+};
+
+function statusLabel(status) {
+  return LABELS[String(status || '').toUpperCase()] || humanize(status);
+}
 
 export function statusTone(status) {
   return TONES[String(status || '').toUpperCase()] || 'neutral';
@@ -26,5 +44,5 @@ export function statusTone(status) {
 
 export default function StatusBadge({ status }) {
   if (!status) return null;
-  return <span className={`badge badge-${statusTone(status)}`}>{humanize(status)}</span>;
+  return <span className={`badge badge-${statusTone(status)}`}>{statusLabel(status)}</span>;
 }

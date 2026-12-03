@@ -48,12 +48,17 @@ FORWARD_HEADERS = ("authorization", "content-type", "idempotency-key", "accept")
 RETURN_HEADERS = ("content-type", "content-disposition", "x-content-type-options", "cache-control")
 MAX_BODY_BYTES = 1_000_000
 UPLOAD_BODY_BYTES = 21_000_000  # PDF uploads to /api/documents (20 MB file + form fields)
+CLAIM_DOCUMENT_BODY_BYTES = 6_000_000  # one claim document (5 MB) + multipart overhead
 STREAM_PATHS = {"assistant/chat"}  # forwarded chunk by chunk (server-sent events)
 SLOW_TIMEOUT = httpx.Timeout(10.0, read=90.0)  # AI answers can take longer than other calls
 
 
-def body_limit(prefix: str) -> int:
-    return UPLOAD_BODY_BYTES if prefix == "documents" else MAX_BODY_BYTES
+def body_limit(prefix: str, path: str = "") -> int:
+    if prefix == "documents":
+        return UPLOAD_BODY_BYTES
+    if prefix == "claims" and path.rstrip("/").endswith("/documents"):
+        return CLAIM_DOCUMENT_BODY_BYTES
+    return MAX_BODY_BYTES
 
 
 def is_public(method: str, path: str) -> bool:
@@ -121,11 +126,13 @@ async def proxy(prefix: str, request: Request, path: str = ""):
         decode_token(auth[7:])  # raises 401 on invalid/expired token; services re-verify
 
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > body_limit(prefix):
-        raise ApiError(413, "Request body too large", "PAYLOAD_TOO_LARGE")
+    limit = body_limit(prefix, path)
+    too_large = "Each file must be 5 MB or smaller" if limit == CLAIM_DOCUMENT_BODY_BYTES else "Request body too large"
+    if declared.isdigit() and int(declared) > limit:
+        raise ApiError(413, too_large, "PAYLOAD_TOO_LARGE")
     body = await request.body()
-    if len(body) > body_limit(prefix):
-        raise ApiError(413, "Request body too large", "PAYLOAD_TOO_LARGE")
+    if len(body) > limit:
+        raise ApiError(413, too_large, "PAYLOAD_TOO_LARGE")
 
     headers = {k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS}
     headers["X-Request-ID"] = request.state.request_id
