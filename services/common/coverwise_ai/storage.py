@@ -14,6 +14,8 @@ class BlobStore(Protocol):
 
     def get(self, key: str) -> bytes: ...
 
+    def delete(self, key: str) -> bool: ...
+
 
 class LocalBlobStore:
     """Stores files under BLOB_DIR (default data/blobs). Keys are validated to block path traversal."""
@@ -38,6 +40,14 @@ class LocalBlobStore:
 
     def get(self, key: str) -> bytes:
         return self._path(key).read_bytes()
+
+    def delete(self, key: str) -> bool:
+        """Remove a stored file (retention purges). False if it was already gone."""
+        path = self._path(key)
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
 
 
 def get_blob_store() -> BlobStore:

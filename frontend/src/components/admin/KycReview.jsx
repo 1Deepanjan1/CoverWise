@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ATTENTION_STATUSES, formatBytes } from '../../utils/claimDocuments.js';
 import { formatDate, formatDateTime } from '../../utils/format.js';
-import { kycDocTypeLabel } from '../../utils/kyc.js';
+import { KYC_SIMULATED_NOTICE, kycDocTypeLabel } from '../../utils/kyc.js';
 import StatusBadge from '../StatusBadge.jsx';
 import { Alert, AsyncView, Button, ErrorMessage, FormField, Modal } from '../ui.jsx';
 import KycDetails from './KycDetails.jsx';
@@ -11,9 +11,10 @@ import KycDetails from './KycDetails.jsx';
  * `actions` = {review(sub, decision, note), recheck(sub), download(sub)}.
  */
 export default function KycReview({ state, actions, onClose }) {
-  const title = state.data ? `KYC review — ${state.data.customer_name || state.data.customer_email}` : 'KYC review';
+  const title = state.data ? `Simulated KYC review — ${state.data.customer_name || state.data.customer_email}` : 'Simulated KYC review';
   return (
     <Modal title={title} onClose={onClose}>
+      <p className="small muted">{KYC_SIMULATED_NOTICE}</p>
       <AsyncView state={state} loadingLabel="Loading submission…" isEmpty={(d) => !d}>
         {(sub) => <KycReviewBody sub={sub} actions={actions} />}
       </AsyncView>

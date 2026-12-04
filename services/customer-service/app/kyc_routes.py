@@ -6,12 +6,23 @@ Access rules:
 - One open submission at a time. A new one is allowed only after a rejection, up to MAX_SUBMISSIONS in total.
 - Admins list, view, download, re-check, and verify or reject submissions. Automatic checks never decide.
 - OCR text (masked), file hash and admin-only finding details are never returned to customers.
+
+Protection of the documents themselves:
+- Files are encrypted at rest (AES-256-GCM, coverwise_common.crypto) under random keys; the customer's original
+  file name is never kept (it can contain a name or ID number).
+- Every admin view and download is logged (admin id + submission id only).
+- Retention: once decided, the file and the masked OCR text are deleted after KYC_RETENTION_DAYS_REJECTED
+  (default 30) or KYC_RETENTION_DAYS_VERIFIED (default 365) days. The decision, masked ID and keyed hash stay, so
+  duplicate detection keeps working. Runs at service start and via POST /customers/kyc/retention/run (admin).
+
+This is a SIMULATED verification for a fictional marketplace: it is not connected to any government identity
+system (UIDAI, NSDL/Income Tax, Passport Seva, Parivahan) and does not establish anyone's real identity.
 """
 
 import hashlib
 import logging
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, Response, UploadFile
@@ -21,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from coverwise_ai.storage import LocalBlobStore
 from coverwise_common import config
+from coverwise_common.crypto import FileCipher, is_encrypted
 from coverwise_common.errors import ApiError
 from coverwise_common.http import notify
 from coverwise_common.security import CurrentUser, get_current_user, require_admin, require_internal
@@ -41,9 +53,60 @@ OCR_TEXT_LIMIT = 20_000
 OCR_PREVIEW_LIMIT = 4_000
 
 
+VERIFICATION_TYPE = "SIMULATED"  # never an official government identity check
+PURGED = ""  # storage_key of a submission whose file was deleted under the retention policy
+
+
 def get_store() -> LocalBlobStore:
     """KYC files are kept apart from everything else (KYC_DOCUMENTS_DIR, a Docker volume in containers)."""
     return LocalBlobStore(config.env("KYC_DOCUMENTS_DIR", str(config.REPO_ROOT / "data" / "kyc-documents")))
+
+
+def save_file(key: str, data: bytes) -> str:
+    return get_store().put(key, FileCipher.from_env().encrypt(data, key))
+
+
+def load_file(key: str) -> bytes:
+    blob = get_store().get(key)
+    # Files written before encryption was added (local development only) are read as they are.
+    return FileCipher.from_env().decrypt(blob, key) if is_encrypted(blob) else blob
+
+
+def retention_days() -> dict[str, int]:
+    return {
+        "REJECTED": int(config.env("KYC_RETENTION_DAYS_REJECTED", "30")),
+        "VERIFIED": int(config.env("KYC_RETENTION_DAYS_VERIFIED", "365")),
+    }
+
+
+def purge_expired(db: Session, now: datetime | None = None) -> int:
+    """Delete files and OCR text of decided submissions past their retention period. Returns how many."""
+    now = (now or kyc_checks.now()).replace(tzinfo=None)
+    days = retention_days()
+    purged = 0
+    decided = select(KycSubmission).where(
+        KycSubmission.review_decision.is_not(None), KycSubmission.storage_key != PURGED
+    )
+    for sub in db.scalars(decided):
+        limit = days.get(sub.review_decision or "")
+        reviewed = sub.reviewed_at.replace(tzinfo=None) if sub.reviewed_at else None
+        if reviewed is None or limit is None or reviewed > now - timedelta(days=limit):
+            continue
+        try:
+            get_store().delete(sub.storage_key)
+        except ValueError:
+            pass  # invalid key: nothing on disk to delete
+        sub.storage_key, sub.ocr_text_masked = PURGED, None
+        purged += 1
+    if purged:
+        db.commit()
+        logger.info("kyc_retention_purged", extra={"count": purged})
+    return purged
+
+
+def purge_on_startup(db_handle) -> None:
+    with db_handle.SessionLocal() as db:
+        purge_expired(db)
 
 
 class KycOut(BaseModel):
@@ -62,6 +125,7 @@ class KycOut(BaseModel):
     review_note: str | None
     reviewed_at: datetime | None = None
     created_at: datetime
+    file_available: bool = True  # False once the file was deleted under the retention policy
 
 
 class AdminKycOut(KycOut):
@@ -80,6 +144,7 @@ class KycStatus(BaseModel):
     reason: str | None = None
     submissions: list[KycOut]
     disclaimer: str = kyc_checks.DISCLAIMER
+    verification_type: str = VERIFICATION_TYPE
 
 
 class KycReview(BaseModel):
@@ -97,11 +162,13 @@ class KycReview(BaseModel):
 def _customer_out(sub: KycSubmission) -> KycOut:
     out = KycOut.model_validate(sub)
     out.findings = kyc_checks.customer_findings(sub.findings)
+    out.file_available = sub.storage_key != PURGED
     return out
 
 
 def _admin_out(db: Session, sub: KycSubmission, preview: bool = False) -> AdminKycOut:
     out = AdminKycOut.model_validate(sub)
+    out.file_available = sub.storage_key != PURGED
     customer = db.scalar(select(Customer).where(Customer.user_id == sub.user_id))
     if customer:
         out.customer_name, out.customer_email = customer.full_name, customer.email
@@ -143,7 +210,7 @@ def process_submission(submission_id: int) -> None:
         if sub is None:
             return
         try:
-            data = get_store().get(sub.storage_key)
+            data = load_file(sub.storage_key)
             result = get_ocr_engine().extract(data, sub.content_type.split("/")[-1].replace("jpeg", "jpg"))
             customer = db.scalar(select(Customer).where(Customer.user_id == sub.user_id))
             profile = kyc_checks.Profile(
@@ -226,11 +293,11 @@ def submit_kyc(
 
     validated = validate_upload(file.file.read(MAX_FILE_BYTES + 1), file.filename)
     digest = hashlib.sha256(validated.data).hexdigest()
-    key = get_store().put(f"kyc/{user.id}/{secrets.token_hex(16)}.{validated.kind}", validated.data)
+    key = save_file(f"kyc/{user.id}/{secrets.token_hex(16)}.{validated.kind}", validated.data)
     sub = KycSubmission(
         user_id=user.id,
         doc_type=doc_type,
-        filename=validated.filename,
+        filename=f"{doc_type.lower()}.{validated.kind}",  # never the uploaded name: it may hold a name or ID number
         content_type=validated.content_type,
         size_bytes=len(validated.data),
         sha256=digest,
@@ -258,8 +325,12 @@ def download_kyc_file(
     submission_id: int, user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)
 ):
     sub = _submission_for(db, submission_id, user)
+    if sub.storage_key == PURGED:
+        raise ApiError(410, "This document was deleted under the retention policy", "DOCUMENT_DELETED")
+    if user.is_admin:
+        logger.info("kyc_file_downloaded", extra={"submission_id": sub.id, "admin_id": user.id})
     return Response(
-        content=get_store().get(sub.storage_key),
+        content=load_file(sub.storage_key),
         media_type=sub.content_type,
         headers={
             "Content-Disposition": f'attachment; filename="{sub.filename}"',  # never rendered inline
@@ -288,7 +359,16 @@ def list_kyc(
 
 @router.get("/kyc/{submission_id}", response_model=AdminKycOut)
 def get_kyc(submission_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(database.session)):
-    return _admin_out(db, _submission_for(db, submission_id, admin), preview=True)
+    sub = _submission_for(db, submission_id, admin)
+    logger.info("kyc_viewed", extra={"submission_id": sub.id, "admin_id": admin.id})  # audit trail
+    return _admin_out(db, sub, preview=True)
+
+
+@router.post("/kyc/retention/run")
+def run_retention(admin: CurrentUser = Depends(require_admin), db: Session = Depends(database.session)):
+    purged = purge_expired(db)
+    logger.info("kyc_retention_run", extra={"admin_id": admin.id, "count": purged})
+    return {"purged": purged, "retention_days": retention_days()}
 
 
 @router.post("/kyc/{submission_id}/review", response_model=AdminKycOut)
@@ -314,8 +394,8 @@ def review_kyc(
         notify(
             sub.user_id,
             "KYC_VERIFIED",
-            "Identity verified",
-            "Your KYC is complete.",
+            "KYC verified (simulated)",
+            "Your demo KYC check is complete. This is a simulated check, not an official identity verification.",
             f"KYC-{sub.id}",
             request.state.request_id,
         )
@@ -342,6 +422,8 @@ def recheck_kyc(
     sub = _submission_for(db, submission_id, admin)
     if sub.review_decision:
         raise ApiError(409, "Decided submissions can't be re-checked", "INVALID_STATE")
+    if sub.storage_key == PURGED:
+        raise ApiError(410, "This document was deleted under the retention policy", "DOCUMENT_DELETED")
     sub.verification_status = kyc_checks.PENDING
     db.commit()
     db.refresh(sub)

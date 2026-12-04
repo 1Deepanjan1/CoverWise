@@ -127,7 +127,7 @@ export default function Profile() {
         </AsyncView>
       </Card>
       <Card as="section" aria-labelledby="kyc-title" style={{ marginTop: 'var(--space-4)' }}>
-        <h2 id="kyc-title" className="card-title">Identity verification (KYC)</h2>
+        <h2 id="kyc-title" className="card-title">Identity verification (KYC) — simulated</h2>
         <p className="small muted" style={{ marginTop: 0 }}>
           Verify your identity once with a government ID. Your name and date of birth must be saved in your profile first.
         </p>

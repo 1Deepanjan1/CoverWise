@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from coverwise_ai.cache import TTLCache
 from coverwise_ai.chat import get_chat_model
-from coverwise_ai.grounding import ground_answer
+from coverwise_ai.grounding import ground_answer, settled_sentences, split_sentences
 from coverwise_ai.guardrails import (
     check_model_output,
     check_user_input,
@@ -250,21 +250,40 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+def _clean_sentence(prep: Prepared, sentence: str) -> str:
+    text, _ = validate_citations(sentence, len(prep.chunks))
+    return mask_pii(text)[0]
+
+
 def stream_answer(prep: Prepared, user: CurrentUser) -> Iterator[str]:
     """Server-sent events: `meta`, then `token`s, then `done` with the validated answer and citations.
 
-    Clients replace the streamed text with `done.answer`, so an answer that fails validation is never kept.
+    Only validated text is streamed: the model's output is buffered and released sentence by sentence once a
+    sentence has passed the prompt-leak, citation and grounding checks. Raw model text never reaches the
+    client. Clients still replace the streamed text with `done.answer`.
     """
     yield _sse("meta", {"conversation_id": prep.conversation_id})
     if prep.final is not None:
         yield _sse("done", save(prep, prep.final, user))
         return
     parts: list[str] = []
+    emitted = 0
+    chunks = {c.n: c.content for c in prep.chunks}
     t = time.perf_counter()
     try:
         for token in get_chat_model().stream(prep.messages):
             parts.append(token)
-            yield _sse("token", {"text": token})
+            text = "".join(parts)
+            if not check_model_output(text).allowed:
+                break  # leaking instructions: stop reading; finalize() turns this into a refusal
+            complete = split_sentences(text)[:-1]  # the last sentence may still be growing
+            if not complete:
+                continue
+            joined = " ".join(complete)
+            kept = settled_sentences(joined, chunks) if grounding_enabled() else complete
+            for sentence in kept[emitted:]:
+                yield _sse("token", {"text": (" " if emitted else "") + _clean_sentence(prep, sentence)})
+                emitted += 1
     except BudgetExceeded:
         yield _sse("error", {"code": "AI_BUDGET_EXCEEDED", "message": BUDGET_TEXT})
         return
@@ -273,4 +292,9 @@ def stream_answer(prep: Prepared, user: CurrentUser) -> Iterator[str]:
         yield _sse("error", {"code": "MODEL_UNAVAILABLE", "message": UNAVAILABLE_TEXT})
         return
     prep.timings["generate_ms"] = round((time.perf_counter() - t) * 1000, 1)
-    yield _sse("done", save(prep, finalize(prep, "".join(parts)), user))
+    result = finalize(prep, "".join(parts))
+    if not result["refused"]:
+        for sentence in split_sentences(result["answer"])[emitted:]:
+            yield _sse("token", {"text": (" " if emitted else "") + sentence})
+            emitted += 1
+    yield _sse("done", save(prep, result, user))

@@ -1,4 +1,4 @@
-import { KYC_STATUS_TEXT } from '../../utils/kyc.js';
+import { KYC_SIMULATED_NOTICE, KYC_STATUS_TEXT } from '../../utils/kyc.js';
 import StatusBadge from '../StatusBadge.jsx';
 import { Alert } from '../ui.jsx';
 import KycHistory from './KycHistory.jsx';
@@ -14,6 +14,7 @@ export default function KycSection({ kyc, onSubmit, onDownload }) {
 
   return (
     <div className="stack">
+      <Alert tone="warning"><p><strong>Simulated verification.</strong> {KYC_SIMULATED_NOTICE}</p></Alert>
       <div className="doc-summary" aria-live="polite">
         <div className="row-between">
           <span>Status</span>

@@ -12,7 +12,7 @@ import { useAsync } from '../hooks/useAsync.js';
 import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
 import { aiFeaturesEnabled } from '../utils/features.js';
 import { formatCurrency } from '../utils/format.js';
-import { KYC_FILTERS } from '../utils/kyc.js';
+import { KYC_FILTERS, KYC_SIMULATED_NOTICE } from '../utils/kyc.js';
 
 const TABS = [
   ['overview', 'Overview'],
@@ -204,7 +204,7 @@ export default function Admin() {
         {tab === 'kyc' && (
           <>
             <div className="row-between" style={{ marginBottom: 16 }}>
-              <h2 style={{ margin: 0 }}>Identity verification (KYC)</h2>
+              <h2 style={{ margin: 0 }}>Identity verification (KYC) — simulated</h2>
               <div className="field" style={{ minWidth: 200 }}>
                 <label htmlFor="kyc-filter">Show</label>
                 <select id="kyc-filter" value={kyc.filter} onChange={(e) => kyc.setFilter(e.target.value)}>
@@ -212,6 +212,7 @@ export default function Admin() {
                 </select>
               </div>
             </div>
+            <p className="small muted" style={{ marginTop: -8 }}>{KYC_SIMULATED_NOTICE} Automatic checks never decide; your decision applies only inside this demo.</p>
             <AsyncView state={kyc.list} loadingLabel="Loading KYC submissions…" empty={<EmptyState title="No KYC submissions in this queue" message="Try another filter." />}>
               {(list) => <KycQueue submissions={list} onOpen={(s) => kyc.open(s.id)} />}
             </AsyncView>

@@ -27,12 +27,16 @@ export const KYC_FILTERS = [
   ['', 'All submissions'],
 ];
 
+/** Shown wherever KYC appears: this demo never performs an official identity verification. */
+export const KYC_SIMULATED_NOTICE =
+  'Simulated KYC for a fictional demo: this is not an official government identity verification and is not connected to any government system. Use fictional documents only.';
+
 /** Plain-language summary of the customer's overall KYC status. */
 export const KYC_STATUS_TEXT = {
-  NOT_SUBMITTED: 'You have not verified your identity yet.',
+  NOT_SUBMITTED: 'You have not completed the demo KYC check yet.',
   PENDING: 'We are running automatic checks on your document. This usually takes a few seconds.',
   UNDER_REVIEW: 'Your document is waiting for a review by our team.',
-  VERIFIED: 'Your identity has been verified by our team.',
+  VERIFIED: 'Your document was accepted by our team in this simulated KYC check.',
   REJECTED: 'Your last document was not accepted. You can submit a new one.',
 };
 

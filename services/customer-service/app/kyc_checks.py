@@ -25,7 +25,11 @@ from coverwise_common import config
 from coverwise_common.matching import name_similarity, parse_date
 
 PENDING, PASSED, REVIEW, FLAGGED = "PENDING", "CHECKS_PASSED", "MANUAL_REVIEW", "FLAGGED"
-DISCLAIMER = "Automated checks help our team review your document; they don't prove that a document is authentic."
+DISCLAIMER = (
+    "Simulated KYC for a fictional demo marketplace: this is not an official government identity verification and "
+    "is not connected to UIDAI, the Income Tax Department, Passport Seva or Parivahan. Automated checks only help "
+    "our team review the document; they don't prove that it is authentic. Use fictional documents only."
+)
 
 DOC_TYPES = {
     "PAN": "PAN card",

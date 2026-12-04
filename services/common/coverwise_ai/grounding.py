@@ -43,6 +43,7 @@ class GroundingReport:
     supported: int = 0
     dropped: int = 0
     reasons: list[str] = field(default_factory=list)
+    kept: list[str] = field(default_factory=list)
 
     @property
     def score(self) -> float:
@@ -112,7 +113,21 @@ def ground_answer(answer: str, chunks: dict[int, str]) -> GroundingReport:
     for earlier in pending:
         _record(report, kept, earlier, "uncited")
     report.answer = " ".join(kept)
+    report.kept = kept
     return report
+
+
+def settled_sentences(partial: str, chunks: dict[int, str]) -> list[str]:
+    """Grounded sentences of a partial answer whose verdict can no longer change (for streaming).
+
+    Trailing uncited sentences are held back: the next sentence's citation may still cover them.
+    """
+    sentences = split_sentences(partial)
+    while sentences and not _CITE.search(sentences[-1]) and _content(sentences[-1]):
+        if _NON_FACTUAL.search(sentences[-1]):
+            break
+        sentences.pop()
+    return ground_answer(" ".join(sentences), chunks).kept if sentences else []
 
 
 def _record(report: GroundingReport, kept: list[str], sentence: str, reason: str | None) -> None:

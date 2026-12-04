@@ -143,7 +143,8 @@ describe('customer KYC section', () => {
       'POST /customers/me/kyc': reply(201, makeSub({ verification_status: 'PENDING' })),
     });
     expect(await screen.findByText('Not started')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Identity verification (KYC)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Identity verification (KYC) — simulated' })).toBeInTheDocument();
+    expect(screen.getByText(/not an official government identity verification/)).toBeInTheDocument();
     expect(screen.getByText(DISCLAIMER)).toBeInTheDocument();
 
     const u = user();
@@ -153,7 +154,7 @@ describe('customer KYC section', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Please tick the consent box to continue.');
     expect(calls.some((c) => c.key === 'POST /customers/me/kyc')).toBe(false);
 
-    await u.click(screen.getByLabelText(/I consent to CoverWise checking this document/));
+    await u.click(screen.getByLabelText(/I consent to CoverWise running a simulated KYC check/));
     await u.click(screen.getByRole('button', { name: 'Submit for verification' }));
     await waitFor(() => expect(calls.some((c) => c.key === 'POST /customers/me/kyc')).toBe(true));
     const post = calls.find((c) => c.key === 'POST /customers/me/kyc');

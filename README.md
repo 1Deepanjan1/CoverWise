@@ -123,7 +123,9 @@ To change them, edit `.env`, then stop the stack, delete `data\auth.db` and star
 
 Details: [ARCHITECTURE.md §16](ARCHITECTURE.md).
 
-## Digital KYC
+## Digital KYC (simulated)
+> **Simulated verification for a fictional demo.** This is not an official government identity verification and is not connected to UIDAI, the Income Tax Department, Passport Seva or Parivahan. Use fictional documents only.
+
 **Customers** (**Profile › Identity verification**):
 - Upload one identity document: PAN, Aadhaar, passport or driving licence (PDF, JPG or PNG, ≤ 5 MB). Consent is required.
 - Local checks read the ID number, name, date of birth and expiry. They validate the number's format (and the Aadhaar checksum) and compare the details with the profile.
@@ -132,7 +134,13 @@ Details: [ARCHITECTURE.md §16](ARCHITECTURE.md).
 
 **Admins** (**Admin › KYC**): review the extracted details against the profile, the findings and a masked OCR preview; download the file; verify or reject (a note is required to reject); re-run the checks.
 
-**Privacy:** ID numbers are stored masked (last 4) with a keyed hash for duplicate detection, never in full. The automatic checks never verify anyone; only an admin can. Use fictional documents only. Details: [ARCHITECTURE.md §17](ARCHITECTURE.md).
+**Privacy:**
+- Files are encrypted at rest (AES-256-GCM) and stored without their original file names.
+- Files and OCR text are deleted 30 days after a rejection or 365 days after acceptance.
+- Admin views and downloads are logged.
+- ID numbers are stored masked (last 4) with a keyed hash for duplicate detection, never in full.
+
+ The automatic checks never verify anyone; only an admin can. Use fictional documents only. Details: [ARCHITECTURE.md §17](ARCHITECTURE.md).
 
 ## Security guardrails and grounded answers
 - **Rate limits** at the gateway (login, registration, chat, uploads, general) return 429 with `Retry-After`. Accounts lock for 15 minutes after 5 wrong passwords.

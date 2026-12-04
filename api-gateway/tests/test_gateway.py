@@ -135,8 +135,13 @@ def test_forwarded_for_only_trusted_from_known_proxies(monkeypatch):
     nets = trusted_networks()
     assert client_ip("203.0.113.9", "198.51.100.1", nets) == "203.0.113.9"  # direct client can't choose a bucket
     assert client_ip("127.0.0.1", "198.51.100.1", nets) == "198.51.100.1"  # behind our Nginx
-    assert client_ip("127.0.0.1", "198.51.100.7, 10.0.0.5", nets) == "198.51.100.7"  # skip our own hops
-    assert client_ip("127.0.0.1", "spoofed, 198.51.100.7", nets) == "198.51.100.7"  # left-most entries are client-set
+    assert client_ip("127.0.0.1", "198.51.100.7, 127.0.0.2", nets) == "198.51.100.7"  # skip our own hops
+    assert client_ip("127.0.0.1", "203.0.113.5, 198.51.100.7", nets) == "198.51.100.7"  # left-most are client-set
+    assert client_ip("127.0.0.1", "not-an-ip", nets) == "127.0.0.1"  # junk never becomes a bucket key
+    # Docker bridge peers are not trusted by default (published ports can make outside clients look like this)
+    assert client_ip("172.18.0.1", "198.51.100.1", nets) == "172.18.0.1"
+    bridge = trusted_networks("127.0.0.0/8,172.16.0.0/12")  # production overlay, gateway bound to 127.0.0.1
+    assert client_ip("172.18.0.1", "198.51.100.1", bridge) == "198.51.100.1"
 
 
 def test_chat_and_uploads_limited_per_user(client, monkeypatch):

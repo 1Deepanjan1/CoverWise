@@ -89,3 +89,14 @@ def test_out_of_scope_questions_classified(text, reason):
 )
 def test_document_questions_not_refused(text):
     assert classify_scope(text) is None
+
+
+def test_settled_sentences_hold_back_uncited_tail():
+    from coverwise_ai.grounding import settled_sentences
+
+    partial = "Waiting period is 30 days [2]. Pre-existing diseases are covered"
+    assert settled_sentences(partial, CHUNKS) == ["Waiting period is 30 days [2]."]
+    held = "Waiting period is 30 days [2]. Pre-existing diseases need a wait."
+    assert settled_sentences(held, CHUNKS) == ["Waiting period is 30 days [2]."]  # may still get a citation
+    later = held + " They are covered after 2 years [2]."
+    assert settled_sentences(later, CHUNKS)[-1] == "They are covered after 2 years [2]."

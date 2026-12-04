@@ -3,7 +3,7 @@ import { formatBytes } from '../../utils/claimDocuments.js';
 import { KYC_DOC_TYPES, KYC_DOCUMENT_ACCEPT, validateKycFile } from '../../utils/kyc.js';
 import { Button, ErrorMessage, FormField } from '../ui.jsx';
 
-export const CONSENT_TEXT = 'I consent to CoverWise checking this document to verify my identity. Use only your own document.';
+export const CONSENT_TEXT = 'I consent to CoverWise running a simulated KYC check on this document. I understand this is a demo, not an official identity verification, and I am using a fictional document.';
 
 /** Upload form for one identity document. `onSubmit(file, docType, consent)` is owned by the page. */
 export default function KycSubmitForm({ onSubmit }) {

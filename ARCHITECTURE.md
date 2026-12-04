@@ -404,7 +404,9 @@ Every finding has a code, a severity and a plain-language reason. The claim-leve
 - The frontend image is built with `VITE_ENABLE_AI_FEATURES=false` (Dockerfile default). This hides Ask CoverWise and the Knowledge base tab and skips their requests.
 - Both switches default to on for native local development.
 
-## 17. Digital KYC (customer-service)
+## 17. Digital KYC (customer-service), simulated
+
+> **Simulated verification.** This is a demo of a KYC workflow for a fictional marketplace. It is not an official government identity verification and is not connected to UIDAI (Aadhaar), the Income Tax Department or NSDL (PAN), Passport Seva or Parivahan. It establishes nobody's real identity. The API returns `verification_type: "SIMULATED"`, and the UI labels every KYC screen as simulated. Use fictional documents only.
 
 The **customer-service** owns KYC because it owns the profile it is checked against. No new service is added.
 
@@ -412,7 +414,7 @@ The **customer-service** owns KYC because it owns the profile it is checked agai
 |---|---|---|
 | API | `app/kyc_routes.py` | Customer: `GET/POST /customers/me/kyc` (multipart `file`, `doc_type`, `consent`), `GET /customers/kyc/{id}/file`. Admin: `GET /customers/kyc?status=`, `GET /customers/kyc/{id}`, `POST …/review`, `POST …/recheck`. Internal: `GET /internal/customers/{user_id}/kyc` |
 | Data | table `kyc_submissions` (new, additive) | Masked extracted fields, findings, masked OCR text, HMAC hash of the ID number (`KYC_HASH_KEY`). The raw ID number is never stored |
-| Files | `KYC_DOCUMENTS_DIR`, Docker volume `kycdocs` | Same validation as claim documents (shared `coverwise_common.uploads`) |
+| Files | `KYC_DOCUMENTS_DIR`, Docker volume `kycdocs` | Same validation as claim documents (shared `coverwise_common.uploads`). **Encrypted at rest** with AES-256-GCM (`coverwise_common.crypto`, key `KYC_ENCRYPTION_KEY`, storage path bound as associated data). Random storage keys; the uploaded file name is replaced by `<doc_type>.<ext>` |
 | OCR | shared `coverwise_common.ocr` | PDF text layer, then Tesseract; `none` → manual review |
 | Checks | `app/kyc_checks.py` (pure functions) | ID format per type (PAN, Aadhaar with Verhoeff checksum, passport, driving licence); PAN must be an individual's; name similarity and DOB against the profile; age ≥ 18; expiry; same file or same ID number used by another account; same document as a rejected submission |
 
@@ -429,6 +431,11 @@ The **customer-service** owns KYC because it owns the profile it is checked agai
 - Findings carry a customer-safe `message` and an admin-only `admin_message`. "ID in use by another account" is shown to the customer only as a generic message.
 - Automatic checks never verify or reject anyone.
 
+**Retention and audit:**
+- After a decision, the file and the masked OCR text are deleted after `KYC_RETENTION_DAYS_REJECTED` (30) or `KYC_RETENTION_DAYS_VERIFIED` (365) days. This runs at service start and through `POST /customers/kyc/retention/run` (admin).
+- The decision, masked ID and keyed hash are kept, so duplicate detection still works. A download after purging returns 410 `DOCUMENT_DELETED`.
+- Admin detail views and downloads are logged as `kyc_viewed` / `kyc_file_downloaded`, with the admin ID and submission ID only.
+
 ## 18. Security guardrails
 
 | Control | Where | Behaviour |
@@ -438,7 +445,7 @@ The **customer-service** owns KYC because it owns the profile it is checked agai
 | Indirect injection | rag-service | Chunks are flagged at index time, and re-scanned at question time before they reach the model |
 | Prompt-leak output check | `check_model_output` | Answers containing our system-prompt lines are replaced by a refusal |
 | PII masking | `coverwise_common.pii` | Aadhaar, PAN, passport, driving licence, voter ID, card (Luhn), account, DOB, email, UPI, phone. Applied to questions, answers, caches, KYC OCR text and **all JSON logs** (secret-named log fields → `[REDACTED]`) |
-| Rate limits | gateway (`coverwise_common.ratelimit`) | In-memory sliding window, returning 429 `RATE_LIMITED` with `Retry-After`. Defaults: all `/api` 300/60 s per IP; login 30/60 s per IP; register 20/600 s per IP; chat 20/60 s per user; uploads 30/600 s per user. Configured with `RATE_LIMITS`, switched off with `RATE_LIMIT_ENABLED=false`. `X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` |
+| Rate limits | gateway (`coverwise_common.ratelimit`) | In-memory sliding window, returning 429 `RATE_LIMITED` with `Retry-After`. Defaults: all `/api` 300/60 s per IP; login 30/60 s per IP; register 20/600 s per IP; chat 20/60 s per user; uploads 30/600 s per user. Configured with `RATE_LIMITS`, switched off with `RATE_LIMIT_ENABLED=false`. `X-Forwarded-For` is trusted only from `TRUSTED_PROXIES`: loopback by default. The production overlay adds Docker bridge ranges, because the gateway is bound to 127.0.0.1 and Nginx replaces the header. The right-most untrusted hop is used, and a malformed chain falls back to the peer address |
 | Login lockout | auth-service | 5 failures in 15 min per email (unknown emails too) → 429 `LOGIN_LOCKED`; cleared by a successful login. In memory |
 | Security headers | gateway (and Nginx) | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`; `Cache-Control: no-store` on `/api` |
 | Authorization | unchanged | JWT at the gateway and again in every service; ownership checks; admin-only routes; `/internal` not routed |
@@ -458,7 +465,7 @@ The answer pipeline is now: input guard → scope check → retrieval → indire
   2. use only numbers that appear in the cited chunks (₹, commas and lakh/crore are normalised);
   3. reach `RAG_MIN_SUPPORT` (0.5) content-word overlap with those chunks.
 
-  Failing sentences are dropped. With nothing left, the assistant refuses (`ungrounded`). Responses include `grounding: {supported_sentences, dropped_sentences, score}`. Switch: `RAG_GROUNDING`.
+  Failing sentences are dropped. With nothing left, the assistant refuses (`ungrounded`). **Streaming** releases text sentence by sentence, only after each sentence has passed the prompt-leak, citation and grounding checks. Raw model output never reaches the browser. Responses include `grounding: {supported_sentences, dropped_sentences, score}`. Switch: `RAG_GROUNDING`.
 - **Retrieval:**
   - absolute threshold (`RAG_MIN_SIMILARITY`) plus a relative cutoff (`RAG_RELATIVE_CUTOFF`, 0.5 × best similarity);
   - at most `RAG_MAX_PER_DOCUMENT` (3) chunks per document;

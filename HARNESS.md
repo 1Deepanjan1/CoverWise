@@ -148,7 +148,16 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 
 **Results (2026-12-04, native SQLite stack):**
 - `lint.ps1`: 0 errors.
-- `test.ps1`: 273 backend + 70 frontend passed.
+- `test.ps1`: 285 backend + 70 frontend passed (after the security review below).
 - `e2e.ps1`: 42 passed.
 - Retrieval evaluation: hit@1 0.985, recall@6 1.0, MRR 0.988, fact coverage@3 0.974, 0 leaks.
 - Answer evaluation (fake model): answer rate 1.0, fact accuracy 0.946, citation accuracy 0.97, grounding score 1.0, refusal accuracy 10/10.
+
+**Security review fixes (2026-12-04)**, tested in `services/customer-service/tests/test_kyc_protection.py` (8), plus gateway proxy cases and 3 rag streaming tests:
+- KYC files are encrypted at rest (AES-GCM, bound to the storage path).
+- Original file names are no longer kept.
+- Retention purge, with 410 after deletion.
+- Admin view and download audit log.
+- KYC is labelled "simulated" in the API and UI.
+- Trusted proxies default to loopback; malformed `X-Forwarded-For` falls back to the peer.
+- Streaming releases only validated sentences.

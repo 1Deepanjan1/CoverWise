@@ -151,5 +151,12 @@ The staging rehearsal (G1) and production deployment (G3) above are **paused**. 
   - live: 42;
   - retrieval evaluation: recall@6 1.0, 0 leaks;
   - answer evaluation passes.
-- [ ] Commit (awaiting approval). No push, no Azure resources, no paid calls.
+- [x] Local commit `3d2a25a` (staged files scanned; `.env` and `launch.json` excluded). Not pushed.
+- [x] Security and integration review fixes:
+  - KYC file encryption at rest, no original file names, retention purge (30 days after rejection, 365 after acceptance), admin audit log;
+  - KYC labelled "simulated", not official government verification;
+  - trusted proxies loopback-only by default;
+  - validated-only streaming.
+
+  Final results: lint 0 errors; unit tests 285 backend + 70 frontend; live 42; both evaluations pass.
 - [ ] When the training resources are back: create the VM (cost approval), then `push-to-vm.ps1 -Bootstrap` as a rehearsal.

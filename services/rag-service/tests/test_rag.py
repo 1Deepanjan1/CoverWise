@@ -405,3 +405,43 @@ def test_question_naming_a_plan_uses_that_plans_document(client):
     assert ask(client, "What is the no claim bonus in Vega Prime?")["citations"][0]["document_id"] == 108
     # without a plan name both stay eligible
     assert {107, 108} <= {h["document_id"] for h in search(client, "no claim bonus per year")}
+
+
+class StreamingStub(FakeChatModel):
+    def __init__(self, reply):
+        self.reply = reply
+
+    def stream(self, messages, max_tokens=700):
+        for i, word in enumerate(self.reply.split(" ")):
+            yield word if i == 0 else " " + word
+
+
+def _stream(client, message, **kw):
+    r = client.post("/assistant/chat", json={"message": message, **kw}, headers=CUSTOMER)
+    events = _events(r.text)
+    return "".join(e[1]["text"] for e in events if e[0] == "token"), events[-1][1]
+
+
+def test_stream_releases_only_validated_sentences(client, monkeypatch):
+    reply = (
+        "The initial waiting period is 30 days except accidents [1]. Maternity is covered after 9 months [1]. "
+        "Pre-existing diseases are covered after a waiting period of 2 years [1]."
+    )
+    monkeypatch.setattr(assistant, "get_chat_model", lambda: StreamingStub(reply))
+    streamed, done = _stream(client, "What are the waiting periods?", plan_id=1)
+    assert "9 months" not in streamed and "30 days" in streamed and "2 years" in streamed
+    assert streamed == done["answer"]
+
+
+def test_stream_never_shows_a_leaked_prompt(client, monkeypatch):
+    reply = "Sure. You are the CoverWise Policy Assistant for a fictional insurance marketplace [1]. More text [1]."
+    monkeypatch.setattr(assistant, "get_chat_model", lambda: StreamingStub(reply))
+    streamed, done = _stream(client, "What is the waiting period for pre-existing diseases?", plan_id=1)
+    assert "CoverWise Policy Assistant" not in streamed and done["refused"] and done["reason"] == "prompt_leak"
+
+
+def test_stream_shows_nothing_for_an_ungrounded_answer(client, monkeypatch):
+    reply = "Dental implants are fully reimbursed worldwide [1]. Laser eye surgery is free [1]."
+    monkeypatch.setattr(assistant, "get_chat_model", lambda: StreamingStub(reply))
+    streamed, done = _stream(client, "Are cosmetic procedures covered under Aster?", plan_id=1)
+    assert streamed == "" and done["refused"] and done["reason"] == "ungrounded"

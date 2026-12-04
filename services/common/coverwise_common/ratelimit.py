@@ -4,9 +4,11 @@ Counts live in the process, so each gateway replica limits on its own and counts
 enough for the single-VM deployment; a shared store (Redis) can replace SlidingWindowLimiter later without
 changing callers.
 
-client_ip() trusts X-Forwarded-For only when the direct peer is a trusted proxy (by default loopback and
-private ranges, i.e. Nginx on the same host or network), so a client on the internet cannot pick its own
-bucket by sending the header.
+client_ip() trusts X-Forwarded-For only when the direct peer is a trusted proxy. The default is loopback only:
+with Docker port publishing, outside clients can appear to come from a private bridge address, so trusting
+private ranges by default would let anyone choose their own bucket. The production overlay
+(scripts/deploy/docker-compose.prod.yml) adds the bridge ranges because there the gateway port is bound to
+127.0.0.1 and only Nginx, which replaces the header, can reach it.
 """
 
 import ipaddress
@@ -17,7 +19,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-DEFAULT_TRUSTED = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+DEFAULT_TRUSTED = "127.0.0.0/8,::1/128"
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,10 @@ def client_ip(peer: str | None, forwarded_for: str | None, networks: list) -> st
     if not forwarded_for or not _is_trusted(peer, networks):
         return peer
     for hop in reversed([h.strip() for h in forwarded_for.split(",") if h.strip()]):
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            return peer  # malformed chain: don't let arbitrary text become a rate-limit key
         if not _is_trusted(hop, networks):
             return hop
     return peer

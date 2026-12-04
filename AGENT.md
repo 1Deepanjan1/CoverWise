@@ -143,6 +143,8 @@ No new paid services.
   - Only an admin decision does, and rejecting needs a note.
   - Never store or log a raw ID number: keep the masked form (last 4) and the `id_hash` HMAC only.
   - Never tell a customer that their ID belongs to another account; use the generic message.
+- **Always label KYC as simulated:** in the UI, API (`verification_type: "SIMULATED"`), notifications and docs. Never word it as official or government identity verification.
+- **Never write KYC files unencrypted:** use `kyc_routes.save_file` / `load_file`. Never return or log the uploaded file name, and never weaken the retention purge.
 - **Use fictional identity documents only** (`services/customer-service/tests/kyc_docs.py`; generated numbers that pass format and checksum checks but belong to no one).
 - **Guardrails:**
   - New AI inputs go through `check_user_input` and `classify_scope`.

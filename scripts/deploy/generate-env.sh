@@ -39,6 +39,7 @@ umask 077
   echo "INTERNAL_SERVICE_TOKEN=$(rand 48)"
   echo "JWT_EXPIRE_MINUTES=60"
   echo "KYC_HASH_KEY=$(rand 48)"
+  echo "KYC_ENCRYPTION_KEY=$(openssl rand -base64 32)"   # back this up: without it stored KYC files are unreadable
   echo
   echo "ADMIN_EMAIL=$ADMIN_EMAIL"
   echo "ADMIN_PASSWORD=$(password)"
