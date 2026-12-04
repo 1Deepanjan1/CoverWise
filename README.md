@@ -215,9 +215,22 @@ docker compose --env-file .env up --build -d
 ```powershell
 docker compose down
 ```
-`docker-compose.yml` runs the core platform with PostgreSQL (one database + restricted user per service). The AI services are not added to it yet. `docker-compose.ai-test.yml` is a separate, isolated stack (pgvector + test runner, localhost-only port, resource limits) used to verify the pgvector path.
+`docker-compose.yml` runs the core platform with PostgreSQL (one database + restricted user per service). `docker-compose.ai-test.yml` is a separate, isolated stack (pgvector + test runner, localhost-only port, resource limits) used to verify the pgvector path.
 
-In containers the AI features are switched off (`GATEWAY_AI_ROUTES=false` on the gateway, `VITE_ENABLE_AI_FEATURES=false` in the frontend build) until the AI services are deployed too.
+**Optional AI services (Compose profile `ai`, off by default).** The core platform starts and works without them. To turn them on, add these lines to `.env`:
+```
+COMPOSE_PROFILES=ai
+COVERWISE_AI=true
+KNOWLEDGE_DB_SUPERUSER_PASSWORD=<long random>
+RAG_DB_PASSWORD=<long random>
+DOCUMENT_DB_PASSWORD=<long random>
+```
+This adds:
+- `knowledge-db`: pgvector PostgreSQL 16 with no host port. `scripts/db/init-knowledge-db.sh` creates `coverwise_knowledge` (rag-service: chunks, embeddings, conversations, feedback) and `coverwise_documents` (document-service metadata), each owned by its own restricted role.
+- `document-service` and `rag-service`.
+- `knowledge-seed`: a one-shot job that uploads `data-seed/knowledge` through the gateway and skips documents already present.
+
+Data persists in the named volumes `knowledgedb`, `knowledgeblobs` (policy PDFs) and `aiusage` (daily token ledger). `COVERWISE_AI` switches the gateway's AI routes and the frontend's AI UI together. `AI_PROVIDER` stays `fake` (offline, free) unless Azure OpenAI is configured deliberately. On the VM, `scripts/deploy/ai-profile.sh on|off|status` does all of this for you.
 
 The core platform ran on an Azure VM behind Nginx with HTTPS until the training environment was reset on 2026-12-04. Deployment is paused.
 

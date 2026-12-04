@@ -5,7 +5,8 @@
 # - Only the gateway and the frontend are published, and only on 127.0.0.1: Nginx on the host is the sole entry
 #   point (TLS, body limit, security headers). Services and PostgreSQL get no host ports at all.
 # - The frontend calls the API on the same origin (/api), so CORS is not involved in the browser.
-# - The AI services are not part of this stack (GATEWAY_AI_ROUTES=false in docker-compose.yml, AI UI off).
+# - The AI services (profile "ai") start only when .env has COMPOSE_PROFILES=ai and COVERWISE_AI=true
+#   (scripts/deploy/ai-profile.sh on). They never get host ports.
 # Needs Docker Compose v2.24.4+ for `!reset` (drop a list) and `!override` (replace it).
 
 services:
@@ -28,6 +29,11 @@ services:
   notification-service:
     ports: !reset []
 
+  document-service:
+    ports: !reset []
+  rag-service:
+    ports: !reset []
+
   api-gateway:
     ports: !override ["127.0.0.1:8000:8000"]
     environment:
@@ -41,7 +47,7 @@ services:
       context: ./frontend
       args:
         VITE_API_URL: /api
-        VITE_ENABLE_AI_FEATURES: "false"
+        VITE_ENABLE_AI_FEATURES: ${COVERWISE_AI:-false}
     environment:
       VITE_API_URL: /api
     ports: !override ["127.0.0.1:5173:5173"]

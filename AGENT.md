@@ -156,3 +156,11 @@ No new paid services.
   - New expensive or abusable routes (uploads, AI, auth) get a rule in `api-gateway/app/main.py::rate_rules`.
   - Live tests isolate their buckets with a fictional `X-Forwarded-For` (`tests/conftest.py`).
 - **Deployment scripts:** never let them create cloud resources without an explicit `-Execute`, and never ship `.env`, `data/` or uncommitted files.
+
+## 18. Containerized AI and agentic AI dependencies (2026-12-04)
+- **Containerized AI** lives behind the Compose profile `ai` (ARCHITECTURE §20.1). Keep it optional:
+  - never add a `depends_on` from a core service to an AI service;
+  - keep `COVERWISE_AI` as the single switch for gateway routes and the frontend UI.
+- **Approved for Step 4** (LangGraph claim-assessment agent, human approval mandatory): `langgraph` and `langgraph-checkpoint-sqlite` (MIT).
+  - Install them only when Step 4 starts; pin exact versions and add them to the claims-service requirements and `requirements-dev.txt` at that point.
+  - Not approved: LangChain model wrappers (keep calling models through `coverwise_ai`) and LangSmith or any hosted tracing.

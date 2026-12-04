@@ -10,7 +10,8 @@ These scripts rebuild the single-VM deployment from nothing in about 20 minutes.
 | VM | `generate-env.sh` | Creates `.env` (mode 600) with random secrets and per-install admin/demo passwords. Never overwrites an existing file. |
 | VM | `deploy.sh` | Backup, then keep the current images as `:previous`, then build, start, health check and smoke test through Nginx. Rolls back by itself if the new release is unhealthy. |
 | VM | `rollback.sh` | Restarts the `:previous` images. Data is untouched, because schema changes are additive only. |
-| VM | `backup.sh` / `restore.sh` | `pg_dump` of the 8 databases plus tarballs of the claim and KYC document volumes, with checksums, keeping 7. `restore.sh <dir>` is a dry run until you add `--yes`. |
+| VM | `backup.sh` / `restore.sh` | `pg_dump` of the 8 databases plus tarballs of the claim and KYC document volumes, with checksums, keeping 7. With the AI profile on, they also cover the 2 knowledge databases (embeddings, conversations, document metadata) and the `knowledgeblobs` and `aiusage` volumes. `restore.sh <dir>` is a dry run until you add `--yes`. |
+| VM | `ai-profile.sh on\|off\|status` | Switches the optional AI services (pgvector knowledge base, document-service, rag-service, seed job; fake provider) by editing `COMPOSE_PROFILES`/`COVERWISE_AI` in `.env`, then redeploys. `off` backs up first and keeps the AI volumes. At first install use `push-to-vm.ps1 -Bootstrap -WithAI` (or `bootstrap-vm.sh --with-ai`). Plan for about 2 GB more RAM. |
 | — | `docker-compose.prod.yml` | Overlay: no host ports for services or PostgreSQL, gateway and frontend on 127.0.0.1 only, `VITE_API_URL=/api`, AI off, trusted proxy ranges for rate limiting. |
 | — | `nginx-coverwise.conf.template` | `/` → :5173, `/api/` → :8000. Adds `client_max_body_size 6m` (needed for 5 MB claim and KYC uploads, which the old VM lacked), a replaced `X-Forwarded-For`, security headers and SSE-friendly proxying. |
 

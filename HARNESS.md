@@ -161,3 +161,11 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 - KYC is labelled "simulated" in the API and UI.
 - Trusted proxies default to loopback; malformed `X-Forwarded-For` falls back to the peer.
 - Streaming releases only validated sentences.
+
+## 10. Containerized AI profile harness (2026-12-04)
+| Check | How |
+|---|---|
+| Static Compose rules | `tests/contract/test_compose.py` (7 tests, no Docker engine needed). Checks: AI services only in profile `ai`; no core dependency on them; switches default off; named volumes; restricted DB roles; no hardcoded passwords; read-only one-shot seed; no internal ports in prod. Runs with `e2e.ps1`, or on its own: `.venv\Scripts\python.exe -m pytest tests/contract/test_compose.py` |
+| Real Compose parser | `docker compose --env-file <dummy env> -f docker-compose.yml [-f scripts/deploy/docker-compose.prod.yml] [--profile ai] config`, for all 4 combinations. Core: 11 services and no AI. AI: 15 services. Prod publishes only the gateway and frontend, on 127.0.0.1 |
+| Shell scripts | `bash -n scripts/deploy/*.sh scripts/db/init-knowledge-db.sh` |
+| Not run here | Starting the containers needs a Docker engine (this Windows Server host has none). Run `docker compose --profile ai up --build -d` and `scripts/deploy/deploy.sh` on a Linux host or VM before relying on them |

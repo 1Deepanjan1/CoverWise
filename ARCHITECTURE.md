@@ -485,3 +485,23 @@ The answer pipeline is now: input guard → scope check → retrieval → indire
 - deploy with automatic rollback, plus backup and restore.
 
 The production overlay `docker-compose.prod.yml` publishes only the gateway and frontend, on 127.0.0.1.
+
+### 20.1 Containerized AI services (Compose profile `ai`, 2026-12-04)
+| Service | Image / build | Data | Host port (dev / prod) |
+|---|---|---|---|
+| `knowledge-db` | `pgvector/pgvector:pg16`; init `scripts/db/init-knowledge-db.sh` | volume `knowledgedb`: `coverwise_knowledge` (owner `cw_rag`: chunks + embeddings, conversations, messages, feedback, index state) and `coverwise_documents` (owner `cw_document`) | none / none |
+| `document-service` | `services/document-service/Dockerfile` | volume `knowledgeblobs` (`BLOB_DIR`, every PDF version); `aiusage` | 8009 / none |
+| `rag-service` | `services/rag-service/Dockerfile` | `aiusage` (`AI_USAGE_DB`, shared daily token cap) | 8010 / none |
+| `knowledge-seed` | document-service image, `restart: "no"` | reads `scripts/knowledge` and `data-seed/knowledge` (read-only) and uploads through the gateway as admin | none |
+
+Rules:
+- **Off by default.** No core service depends on an AI service, and the gateway drops the AI routes from routing and `/health/services` unless `COVERWISE_AI=true`. The core stack is unchanged with the profile off.
+- **One switch.** `COMPOSE_PROFILES=ai` starts the containers. `COVERWISE_AI=true` sets `GATEWAY_AI_ROUTES` and the frontend build argument `VITE_ENABLE_AI_FEATURES`, in both dev and prod.
+- **Separate database server.** The pgvector extension is created by the superuser in the init script. The service roles are not superusers, and `PUBLIC` has no access. Passwords come only from `.env`.
+- **Deploy kit.** `lib.sh` detects the profile from `.env`:
+  - `backup.sh` dumps both knowledge databases and the `knowledgeblobs` and `aiusage` volumes.
+  - `restore.sh` restores them as the superuser, keeping owners, because the dump contains the extension.
+  - `deploy.sh` waits for `knowledge-seed` to exit with 0 and smoke-tests that `/api/assistant/chat` and `/api/documents` return 401.
+  - `rollback.sh` tolerates AI images that have no `:previous`.
+  - Nginx allows 21 MB on `/api/documents`.
+- **Guardrails unchanged.** Same images, authentication, scope refusals, grounding and token budget as the native mode. The provider defaults to `fake`.

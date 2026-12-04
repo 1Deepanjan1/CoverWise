@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Back up every service database (pg_dump per database) and the uploaded document volumes.
+# With the AI profile on, also the knowledge databases (embeddings, chunks, conversation history, document
+# metadata) and the policy-PDF and AI-usage volumes.
 #
 #   bash scripts/deploy/backup.sh            # -> backups/<UTC timestamp>/
 #
@@ -19,6 +21,16 @@ for db in "${DATABASES[@]}"; do
   echo "  coverwise_$db: $(du -h "$DEST/$db.dump" | cut -f1)"
 done
 C exec -T postgres pg_dumpall -U postgres --globals-only > "$DEST/globals.sql"
+
+if ai_enabled; then
+  say "Knowledge databases (AI profile)"
+  for entry in "${KNOWLEDGE_DATABASES[@]}"; do
+    db="${entry%%:*}"
+    C exec -T knowledge-db pg_dump -U postgres --format=custom "coverwise_$db" > "$DEST/knowledge-$db.dump"
+    echo "  coverwise_$db: $(du -h "$DEST/knowledge-$db.dump" | cut -f1)"
+  done
+  C exec -T knowledge-db pg_dumpall -U postgres --globals-only > "$DEST/knowledge-globals.sql"
+fi
 
 say "Uploaded documents"
 for vol in "${FILE_VOLUMES[@]}"; do

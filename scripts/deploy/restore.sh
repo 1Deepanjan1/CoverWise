@@ -13,10 +13,22 @@ CONFIRM="${2:-}"
 say "Verifying $SRC"
 (cd "$SRC" && sha256sum --check --quiet SHA256SUMS) || die "checksum mismatch: backup is incomplete or altered"
 for db in "${DATABASES[@]}"; do [[ -s "$SRC/$db.dump" ]] || die "missing $db.dump"; done
+RESTORE_AI=0
+if ai_enabled; then
+  if [[ -s "$SRC/knowledge-knowledge.dump" ]]; then
+    for entry in "${KNOWLEDGE_DATABASES[@]}"; do
+      [[ -s "$SRC/knowledge-${entry%%:*}.dump" ]] || die "missing knowledge-${entry%%:*}.dump"
+    done
+    RESTORE_AI=1
+  else
+    echo "note: this backup has no knowledge databases (taken with the AI profile off); they are left as they are"
+  fi
+fi
 echo "backup ok (release $(cat "$SRC/release.txt" 2>/dev/null || echo unknown))"
 
 if [[ "$CONFIRM" != "--yes" ]]; then
   echo "Dry run. This would replace all ${#DATABASES[@]} service databases and the ${FILE_VOLUMES[*]} volumes."
+  [[ $RESTORE_AI == 1 ]] && echo "It would also replace the knowledge databases (${KNOWLEDGE_DATABASES[*]%%:*})."
   echo "Re-run with --yes to restore (take a fresh backup first: bash scripts/deploy/backup.sh)."
   exit 0
 fi
@@ -30,6 +42,18 @@ for db in "${DATABASES[@]}"; do
     -d "coverwise_$db" < "$SRC/$db.dump"
   echo "  coverwise_$db restored"
 done
+
+if [[ $RESTORE_AI == 1 ]]; then
+  say "Knowledge databases (AI profile)"
+  for entry in "${KNOWLEDGE_DATABASES[@]}"; do
+    db="${entry%%:*}"
+    # As the superuser and keeping the original owners (cw_rag / cw_document, created by init-knowledge-db.sh):
+    # the dump also contains the pgvector extension, which only a superuser may recreate.
+    C exec -T knowledge-db pg_restore -U postgres --clean --if-exists -d "coverwise_$db" \
+      < "$SRC/knowledge-$db.dump"
+    echo "  coverwise_$db restored"
+  done
+fi
 
 say "Uploaded documents"
 for vol in "${FILE_VOLUMES[@]}"; do

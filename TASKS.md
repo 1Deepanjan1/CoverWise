@@ -160,3 +160,43 @@ The staging rehearsal (G1) and production deployment (G3) above are **paused**. 
 
   Final results: lint 0 errors; unit tests 285 backend + 70 frontend; live 42; both evaluations pass.
 - [ ] When the training resources are back: create the VM (cost approval), then `push-to-vm.ps1 -Bootstrap` as a rehearsal.
+
+## Step 1 — Containerized RAG assistant and knowledge base (2026-12-04, local only)
+- [x] Compose profile `ai` in `docker-compose.yml`:
+  - `knowledge-db` (pgvector pg16, init script with restricted roles `cw_rag` and `cw_document`);
+  - `document-service`, `rag-service`;
+  - one-shot `knowledge-seed`;
+  - named volumes `knowledgedb`, `knowledgeblobs`, `aiusage`.
+- [x] Single switch `COVERWISE_AI` for the gateway's AI routes and the frontend build, in dev and prod. Off by default, so the core stack is unchanged.
+- [x] Prod overlay: no host ports for the AI services. Nginx: 21 MB on `/api/documents`.
+- [x] Deploy kit:
+  - AI detection in `lib.sh`;
+  - knowledge databases and volumes in `backup.sh` / `restore.sh`;
+  - `deploy.sh` waits for the seed job and runs an AI smoke test;
+  - `rollback.sh` tolerates new AI images;
+  - `generate-env.sh --with-ai`, new `ai-profile.sh`, `bootstrap-vm.sh --with-ai`, `push-to-vm.ps1 -WithAI`.
+- [x] `tests/contract/test_compose.py` (7 static tests). `docker compose config` checked for all 4 combinations; `bash -n` on all scripts.
+- [x] LangGraph (`langgraph`, `langgraph-checkpoint-sqlite`) approved and recorded in AGENT §18; install when Step 4 starts.
+- [ ] Run the containers on a Linux host or VM with Docker (not possible here: no Docker engine).
+
+## Current status and remaining plan (2026-12-04, paused here)
+Full plan, gates and costs: [docs/implementation-plan-next-features.md](docs/implementation-plan-next-features.md).
+
+**Done:**
+- [x] Step 1: containerized RAG assistant and knowledge base (Compose profile `ai`). Committed locally, not pushed.
+  - Last validation: lint 0 errors; unit 285 backend + 70 frontend; live 49; both evaluations unchanged.
+
+**Remaining (in order; each ends with tests, docs, TASKS, a local commit, and a push only with approval):**
+- [ ] Step 2: AI-assisted fraud signals (plan §5). Deterministic, free and local.
+  - Advisory only, shown to admins.
+  - Never auto-rejects a claim.
+- [ ] Step 3: personalized plan recommendations (plan §4), with explanations based on catalog and quote logic.
+- [ ] Step 4: agentic claim assessment with LangGraph (plan §3).
+  - Lives in `claims-service/app/assessment/`, with mandatory human approval.
+  - Dependencies already approved (gate G1): `langgraph`, `langgraph-checkpoint-sqlite`. Install them when the step starts.
+- [ ] Step 5: real Azure OpenAI (plan §1).
+  - Needs gate G2: an Azure OpenAI resource in RG `Demo`, Standard deployments, cost approval.
+  - Paid runs need gate G3.
+- [ ] Open from Step 1: start the `ai` profile on a Docker host or VM and measure its memory. Needs gate G4 for a VM.
+
+**Gates still needing your approval:** G2 (Azure OpenAI resource), G3 (paid runs), G4 (VM and deploy), plus any push to GitHub.

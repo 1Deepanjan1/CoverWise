@@ -3,6 +3,7 @@
 #   .\scripts\deploy\push-to-vm.ps1 -VmHost 203.0.113.10 -User azureuser -KeyPath ~\.ssh\coverwise -DryRun
 #   .\scripts\deploy\push-to-vm.ps1 -VmHost 203.0.113.10 -User azureuser -KeyPath ~\.ssh\coverwise -Bootstrap -Domain coverwise.example.com -Email you@example.com
 #   .\scripts\deploy\push-to-vm.ps1 -VmHost 203.0.113.10 -User azureuser -KeyPath ~\.ssh\coverwise          # later updates
+#   add -WithAI to -Bootstrap to also start the optional AI services (later: ssh in, bash scripts/deploy/ai-profile.sh on)
 #
 # Packs `git archive <Ref>`: committed files only, so .env, data\, logs\ and uncommitted edits are never shipped.
 # On the VM each release is unpacked into /opt/coverwise/releases/<time>-<sha>, the existing .env is carried over,
@@ -16,6 +17,7 @@ param(
     [switch]$Bootstrap,
     [string]$Domain = "",
     [string]$Email = "",
+    [switch]$WithAI,
     [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
@@ -42,7 +44,8 @@ $target = "$User@$VmHost"
 
 $deploy = if ($Bootstrap) {
     $tls = if ($Email) { "--email '$Email'" } else { "--no-tls" }
-    "sudo bash scripts/deploy/bootstrap-vm.sh --domain '$Domain' $tls"
+    $ai = if ($WithAI) { " --with-ai" } else { "" }
+    "sudo bash scripts/deploy/bootstrap-vm.sh --domain '$Domain' $tls$ai"
 } else {
     "bash scripts/deploy/deploy.sh"
 }

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Create a production .env with fresh random secrets. Never overwrites an existing .env.
 #
-#   bash scripts/deploy/generate-env.sh --domain coverwise.example.com [--admin-email admin@coverwise.test]
+#   bash scripts/deploy/generate-env.sh --domain coverwise.example.com [--admin-email admin@coverwise.test] [--with-ai]
+#
+# --with-ai also turns on the optional AI services (compose profile "ai": pgvector knowledge base,
+# document-service, rag-service) with the offline fake provider. Database passwords for them are always
+# generated, so the profile can be switched on later with scripts/deploy/ai-profile.sh on.
 #
 # Secrets are generated on the VM and stay there (chmod 600). Nothing is printed except the variable names and
 # where the demo passwords can be read (they are fictional demo accounts, still unique per install).
@@ -11,11 +15,13 @@ cd "$(dirname "$0")/../.."
 DOMAIN=""
 ADMIN_EMAIL="admin@coverwise.test"
 DEMO_EMAIL="demo@coverwise.test"
+WITH_AI=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --domain) DOMAIN="$2"; shift 2 ;;
     --admin-email) ADMIN_EMAIL="$2"; shift 2 ;;
     --demo-email) DEMO_EMAIL="$2"; shift 2 ;;
+    --with-ai) WITH_AI=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -53,6 +59,18 @@ umask 077
     echo "${svc}_DB_PASSWORD=$(rand 40)"
   done
   echo
+  echo
+  echo "# Optional AI services (scripts/deploy/ai-profile.sh on|off switches the next two lines)."
+  if [[ $WITH_AI == 1 ]]; then
+    echo "COMPOSE_PROFILES=ai"
+    echo "COVERWISE_AI=true"
+  else
+    echo "COMPOSE_PROFILES="
+    echo "COVERWISE_AI=false"
+  fi
+  echo "KNOWLEDGE_DB_SUPERUSER_PASSWORD=$(rand 40)"
+  echo "RAG_DB_PASSWORD=$(rand 40)"
+  echo "DOCUMENT_DB_PASSWORD=$(rand 40)"
   echo "# AI stays offline/free unless you deliberately configure Azure OpenAI (paid) later."
   echo "AI_PROVIDER=fake"
 } > .env

@@ -19,7 +19,7 @@ for svc in "${SERVICES[@]}"; do
   fi
 done
 
-say "Building"
+say "Building$(ai_enabled && echo ' (with the AI profile)')"
 C build --pull
 
 say "Starting"
@@ -35,6 +35,7 @@ if ! wait_healthy 240; then
   die "deploy failed and there is no previous release to roll back to: check  docker compose -p $PROJECT logs"
 fi
 smoke "http://127.0.0.1" || die "smoke test through Nginx failed (is Nginx configured? bootstrap-vm.sh does it)"
+wait_knowledge_seed 600 || die "knowledge base seeding failed (the core app is up; AI answers need the documents)"
 
 date -u +%Y-%m-%dT%H:%MZ > .deployed_at
 say "Deployed. Release: $(cat .release 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo unknown)"

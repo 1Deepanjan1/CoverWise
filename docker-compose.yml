@@ -4,6 +4,12 @@
 #
 #   docker compose --env-file .env up --build -d
 #
+# Optional AI services (profile "ai"): knowledge-db (pgvector), document-service, rag-service and a one-shot
+# knowledge-seed job. Off by default, so the core marketplace runs on its own. To turn them on, set in .env:
+#   COMPOSE_PROFILES=ai        # starts the AI services
+#   COVERWISE_AI=true          # gateway routes /api/documents + /api/assistant; frontend shows the AI UI
+# AI_PROVIDER stays "fake" (offline, free) unless Azure OpenAI is deliberately configured.
+#
 x-service: &service
   env_file: .env
   restart: unless-stopped
@@ -16,6 +22,8 @@ x-service: &service
     PAYMENT_SERVICE_URL: http://payment-service:8006
     CLAIMS_SERVICE_URL: http://claims-service:8007
     NOTIFICATION_SERVICE_URL: http://notification-service:8008
+    DOCUMENT_SERVICE_URL: http://document-service:8009
+    RAG_SERVICE_URL: http://rag-service:8010
   depends_on:
     postgres:
       condition: service_healthy
@@ -121,7 +129,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *service-env
-      GATEWAY_AI_ROUTES: "false"   # the AI services (document, rag) are not part of this stack yet
+      GATEWAY_AI_ROUTES: ${COVERWISE_AI:-false}   # true only together with COMPOSE_PROFILES=ai
     ports: ["8000:8000"]
     depends_on:
       auth-service: { condition: service_healthy }
@@ -134,14 +142,91 @@ services:
       notification-service: { condition: service_healthy }
 
   frontend:
-    build: { context: ./frontend }
+    build:
+      context: ./frontend
+      args:
+        VITE_ENABLE_AI_FEATURES: ${COVERWISE_AI:-false}
     environment:
       VITE_API_URL: http://localhost:8000/api
     ports: ["5173:5173"]
     depends_on:
       api-gateway: { condition: service_started }
 
+  # ---------------------------------------------------------------- optional AI services (profile "ai")
+  knowledge-db:
+    profiles: ["ai"]
+    image: pgvector/pgvector:pg16   # pin a digest once validated on the VM
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${KNOWLEDGE_DB_SUPERUSER_PASSWORD:-}   # required when the profile is on
+      RAG_DB_PASSWORD: ${RAG_DB_PASSWORD:-}
+      DOCUMENT_DB_PASSWORD: ${DOCUMENT_DB_PASSWORD:-}
+    volumes:
+      - knowledgedb:/var/lib/postgresql/data   # embeddings, chunks, conversations, document metadata
+      - ./scripts/db/init-knowledge-db.sh:/docker-entrypoint-initdb.d/10-init-knowledge-db.sh:ro
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  document-service:
+    <<: *service
+    profiles: ["ai"]
+    build: { context: ., dockerfile: services/document-service/Dockerfile }
+    environment:
+      <<: *service-env
+      DOCUMENT_DATABASE_URL: postgresql+psycopg://cw_document:${DOCUMENT_DB_PASSWORD:-}@knowledge-db:5432/coverwise_documents
+      BLOB_DIR: /data/blobs
+      AI_USAGE_DB: /data/ai-usage/ai-usage.db
+    volumes:
+      - knowledgeblobs:/data/blobs        # uploaded policy PDFs (every version)
+      - aiusage:/data/ai-usage            # shared daily token budget (SQLite)
+    mem_limit: 768m
+    depends_on:
+      knowledge-db: { condition: service_healthy }
+    ports: ["8009:8009"]
+
+  rag-service:
+    <<: *service
+    profiles: ["ai"]
+    build: { context: ., dockerfile: services/rag-service/Dockerfile }
+    environment:
+      <<: *service-env
+      RAG_DATABASE_URL: postgresql+psycopg://cw_rag:${RAG_DB_PASSWORD:-}@knowledge-db:5432/coverwise_knowledge
+      AI_USAGE_DB: /data/ai-usage/ai-usage.db
+    volumes:
+      - aiusage:/data/ai-usage
+    mem_limit: 512m
+    depends_on:
+      knowledge-db: { condition: service_healthy }
+    ports: ["8010:8010"]
+
+  knowledge-seed:   # one-shot: uploads data-seed/knowledge through the gateway; skips documents already there
+    profiles: ["ai"]
+    build: { context: ., dockerfile: services/document-service/Dockerfile }
+    env_file: .env
+    environment:
+      GATEWAY_URL: http://api-gateway:8000
+      PYTHONPATH: /app/common
+    working_dir: /seed
+    command: ["python", "scripts/knowledge/seed_knowledge.py"]
+    volumes:
+      - ./scripts/knowledge:/seed/scripts/knowledge:ro
+      - ./data-seed/knowledge:/seed/data-seed/knowledge:ro
+    restart: "no"
+    depends_on:
+      api-gateway: { condition: service_healthy }
+      document-service: { condition: service_healthy }
+      rag-service: { condition: service_healthy }
+
 volumes:
   pgdata:
   claimdocs:
   kycdocs:
+  knowledgedb:      # profile "ai"
+  knowledgeblobs:   # profile "ai"
+  aiusage:          # profile "ai"
+
