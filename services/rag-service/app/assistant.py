@@ -13,16 +13,26 @@ from sqlalchemy.orm import Session
 
 from coverwise_ai.cache import TTLCache
 from coverwise_ai.chat import get_chat_model
-from coverwise_ai.guardrails import check_user_input, mask_pii, validate_citations
+from coverwise_ai.grounding import ground_answer
+from coverwise_ai.guardrails import (
+    check_model_output,
+    check_user_input,
+    classify_scope,
+    mask_pii,
+    scan_retrieved_text,
+    validate_citations,
+)
 from coverwise_ai.prompts import (
     NO_ANSWER,
     OUT_OF_SCOPE_TEXT,
     REFUSAL_TEXT,
+    SCOPE_TEXTS,
     ContextChunk,
     build_condense_messages,
     build_rag_messages,
 )
 from coverwise_ai.usage import BudgetExceeded
+from coverwise_common import config
 from coverwise_common.errors import ApiError
 from coverwise_common.security import CurrentUser
 
@@ -89,6 +99,10 @@ def prepare(
         logger.warning("assistant_input_blocked", extra={"reason": guard.reason, "user_id": user.id})
         prep.final = {"answer": OUT_OF_SCOPE_TEXT, "citations": [], "refused": True, "reason": guard.reason}
         return prep
+    scope = classify_scope(message)
+    if scope:  # account data, claim decisions or advice: the documents can't answer these safely
+        prep.final = {"answer": SCOPE_TEXTS[scope], "citations": [], "refused": True, "reason": scope}
+        return prep
 
     history = _history(db, conv.id)
     question = masked
@@ -110,6 +124,10 @@ def prepare(
     t1 = time.perf_counter()
     hits = retrieval.search(db, question, "admin" if user.is_admin else "customer", category, plan_id)
     prep.timings["retrieve_ms"] = round((time.perf_counter() - t1) * 1000, 1)
+    safe = [h for h in hits if not scan_retrieved_text(h.chunk.content)]
+    if len(safe) < len(hits):  # indirect prompt injection planted in a document: never show it to the model
+        logger.warning("assistant_chunks_dropped", extra={"reason": "injection", "count": len(hits) - len(safe)})
+    hits = safe
     if not hits:
         prep.final = {"answer": REFUSAL_TEXT, "citations": [], "refused": True, "reason": "no_relevant_documents"}
         return prep
@@ -124,17 +142,36 @@ def prepare(
     return prep
 
 
+def grounding_enabled() -> bool:
+    return (config.env("RAG_GROUNDING", "true") or "true").lower() != "false"
+
+
+def _refusal(reason: str, text: str = REFUSAL_TEXT) -> dict:
+    return {"answer": text, "citations": [], "refused": True, "reason": reason, "grounding": None}
+
+
 def finalize(prep: Prepared, raw_answer: str) -> dict:
-    """Validate citations and keep only grounded answers."""
-    answer, used = validate_citations(raw_answer.strip(), len(prep.chunks))
+    """Validate the model's answer: no leaked instructions, valid citations, every sentence grounded."""
+    raw = raw_answer.strip()
+    if raw == NO_ANSWER:
+        return _refusal("no_answer")
+    if not check_model_output(raw).allowed:
+        logger.warning("assistant_output_blocked", extra={"reason": "prompt_leak"})
+        return _refusal("prompt_leak", OUT_OF_SCOPE_TEXT)
+    answer, used = validate_citations(raw, len(prep.chunks))
+    if not used:
+        return _refusal("no_citations")
+    grounding = None
+    if grounding_enabled():
+        report = ground_answer(answer, {c.n: c.content for c in prep.chunks})
+        if not report.supported:
+            logger.info("assistant_ungrounded", extra={"reasons": report.reasons})
+            return _refusal("ungrounded")
+        if report.dropped:
+            logger.info("assistant_sentences_dropped", extra={"count": report.dropped, "reasons": report.reasons})
+        answer, used = validate_citations(report.answer, len(prep.chunks))
+        grounding = report.as_dict()
     answer, _ = mask_pii(answer)  # defence in depth: never echo identifiers
-    if raw_answer.strip() == NO_ANSWER or not used:
-        return {
-            "answer": REFUSAL_TEXT,
-            "citations": [],
-            "refused": True,
-            "reason": "no_answer" if raw_answer.strip() == NO_ANSWER else "no_citations",
-        }
     by_n = {c.n: c for c in prep.chunks}
     citations = [
         {
@@ -147,7 +184,7 @@ def finalize(prep: Prepared, raw_answer: str) -> dict:
         }
         for n in used
     ]
-    return {"answer": answer, "citations": citations, "refused": False, "reason": None}
+    return {"answer": answer, "citations": citations, "refused": False, "reason": None, "grounding": grounding}
 
 
 def save(prep: Prepared, result: dict, user: CurrentUser) -> dict:
@@ -167,7 +204,9 @@ def save(prep: Prepared, result: dict, user: CurrentUser) -> dict:
         db.commit()
         message_id = reply.id
     if prep.cache_key and not result["refused"] and not result.get("cached"):
-        answer_cache.set(prep.cache_key, {k: result[k] for k in ("answer", "citations", "refused", "reason")})
+        answer_cache.set(
+            prep.cache_key, {k: result.get(k) for k in ("answer", "citations", "refused", "reason", "grounding")}
+        )
     logger.info(
         "assistant_answer",
         extra={
@@ -188,6 +227,7 @@ def save(prep: Prepared, result: dict, user: CurrentUser) -> dict:
         "reason": result.get("reason"),
         "cached": bool(result.get("cached")),
         "pii_masked": prep.pii,
+        "grounding": result.get("grounding"),
     }
 
 

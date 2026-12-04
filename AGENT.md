@@ -129,3 +129,28 @@ Plan → Implement → Execute → Test → Observe (logs in `logs/`) → Fix �
   - Customer-facing duplicate messages never reveal another customer's claim.
 - **Extensibility:** a new OCR or KYC provider goes behind `ocr.OcrEngine` or into `verification.check_document`. Don't branch on providers elsewhere.
 - **Tests:** use fictional documents only (`services/claims-service/tests/docs.py`, `tests/conftest.py::make_pdf`).
+
+## 17. KYC, guardrails, grounding and redeployment (2026-12-04)
+**Approved dependencies:**
+- customer-service: `pillow`, `pypdfium2`, `pypdf`, `python-multipart` (same versions as claims-service);
+- Tesseract in the customer image.
+
+No new paid services.
+
+**Rules:**
+- **KYC is advisory.**
+  - Automatic checks never verify or reject.
+  - Only an admin decision does, and rejecting needs a note.
+  - Never store or log a raw ID number: keep the masked form (last 4) and the `id_hash` HMAC only.
+  - Never tell a customer that their ID belongs to another account; use the generic message.
+- **Use fictional identity documents only** (`services/customer-service/tests/kyc_docs.py`; generated numbers that pass format and checksum checks but belong to no one).
+- **Guardrails:**
+  - New AI inputs go through `check_user_input` and `classify_scope`.
+  - New retrieved text goes through `scan_retrieved_text`.
+  - New model output goes through `check_model_output`, `validate_citations` and `ground_answer`.
+  - Never weaken these to make a test pass; add a test for the false positive instead.
+- **PII masking:** don't log personal data in the first place. The JSON log formatter masks it as a last line of defence only.
+- **Rate limits:**
+  - New expensive or abusable routes (uploads, AI, auth) get a rule in `api-gateway/app/main.py::rate_rules`.
+  - Live tests isolate their buckets with a fictional `X-Forwarded-For` (`tests/conftest.py`).
+- **Deployment scripts:** never let them create cloud resources without an explicit `-Execute`, and never ship `.env`, `data/` or uncommitted files.

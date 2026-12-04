@@ -13,13 +13,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from difflib import SequenceMatcher
 
+from coverwise_common.matching import (  # noqa: F401 - re-exported for tests
+    MONTHS,
+    TITLES,
+    name_similarity,
+    parse_date,
+)
+
 PASSED, REVIEW, FLAGGED, PENDING = "CHECKS_PASSED", "MANUAL_REVIEW", "FLAGGED", "PENDING"
 DISCLAIMER = "Automated checks support manual review; they do not prove that a document is authentic."
 
-MONTHS = {
-    m: i
-    for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)
-}
 _NUM = r"(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)"
 _CUR = r"(?:rs\.?|inr|₹)?\s*"
 _SEP = r"\s*[:#\-]?\s*"
@@ -113,33 +116,6 @@ def parse_amount(raw: str) -> float | None:
     return value if 0 < value < 1_000_000_000 else None
 
 
-def parse_date(raw: str) -> date | None:
-    raw = raw.strip().lower()
-    m = re.search(r"\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b", raw)
-    if m:
-        y, mo, d = map(int, m.groups())
-    else:
-        m = re.search(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b", raw)  # Indian format: day first
-        if m:
-            d, mo, y = map(int, m.groups())
-        else:
-            m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s\-]+([a-z]{3})[a-z]*\.?[\s\-,]+(\d{4})\b", raw)
-            if m:
-                d, mo, y = int(m.group(1)), MONTHS.get(m.group(2)), int(m.group(3))
-            else:
-                m = re.search(r"\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", raw)
-                if not m:
-                    return None
-                mo, d, y = MONTHS.get(m.group(1)), int(m.group(2)), int(m.group(3))
-    if not mo:
-        return None
-    y = y + 2000 if y < 100 else y
-    try:
-        return date(y, mo, d)
-    except ValueError:
-        return None
-
-
 def _clean_value(value: str) -> str:
     value = re.split(
         r"\s{2,}|\t|\b(?:age|gender|sex|date|bill|invoice|ip\s*no|uhid|mobile|phone)\b", value, flags=re.I
@@ -187,29 +163,6 @@ def extract_fields(text: str) -> dict:
                 fields["provider"] = line.strip(" .,:-")
                 break
     return fields
-
-
-TITLES = {"mr", "mrs", "ms", "miss", "dr", "shri", "smt", "kumari", "master"}
-
-
-def _token_score(x: str, y: str) -> float:
-    if len(x) == 1 or len(y) == 1:  # an initial matches a name starting with that letter
-        return 0.9 if x[0] == y[0] else 0.0
-    return SequenceMatcher(None, x, y).ratio()
-
-
-def name_similarity(a: str, b: str) -> float:
-    """0..1, ignoring order and titles. Every part of the shorter name must match a part of the other.
-
-    'Mrs. A. Verma' vs 'Asha Verma' scores 0.9, and 'Asha Varma' (an OCR slip) 0.8. 'Ravi Verma' vs
-    'Asha Verma' scores low, because sharing a surname isn't enough.
-    """
-    ta = [t for t in re.findall(r"[a-z]+", a.lower()) if t not in TITLES]
-    tb = [t for t in re.findall(r"[a-z]+", b.lower()) if t not in TITLES]
-    if not ta or not tb:
-        return 0.0
-    short, long_ = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
-    return min(max(_token_score(x, y) for y in long_) for x in short)
 
 
 def _finding(code: str, severity: str, message: str) -> dict:

@@ -25,7 +25,7 @@
 | Gate | What it allows | Touches production? |
 |---|---|---|
 | G1 | Copy the code to the VM as a git bundle and run the staging rehearsal (§4) | No: separate directory, Compose project, network, volumes and image tags, localhost ports, and its own random secrets |
-| G2 | Push `feature/enterprise-ai` → GitHub `main` (only if the live directory updates from GitHub; see §3, A5) | No |
+| G2 | Push `feature/enterprise-ai` → GitHub `main`. Not needed for deployment: the live directory isn't a git checkout, so code arrives from the staging checkout (§5, D4) | No |
 | G3 | Production deployment (§5), including the Nginx upload-size change if needed (§3, A6) | **Yes** |
 | G4 | Rollback (§6), if a trigger is hit | **Yes** |
 
@@ -54,27 +54,62 @@ What each answer decides:
   - Staging bypasses Nginx, so it can't catch this.
   - If no larger limit is set for the API location, §5 adds `client_max_body_size 6m;` there. The reload is zero-downtime.
 
+### Phase A results (2026-12-03)
+
+| Check | Result | Consequence |
+|---|---|---|
+| A1 Compose | 2.40.3 | `!reset` / `!override` supported |
+| A2 Containers | 11 running, health checks passing; project `coverwise`, volume `coverwise_pgdata` | `LIVE_PROJECT` default `coverwise` is correct |
+| A3 Resources | 6399 of 7932 MB RAM free; 24 of 29 GB disk free; images 2.2 GB | Enough for staging (about 1.5 GB RAM, under 5 GB disk) |
+| A4 Code | **Not a git checkout**. Internal ports bound to localhost (the repo binds all interfaces) | The live `docker-compose.yml` has its own edits. **Never replace it.** D4 adds only the new lines, and copies only the changed code folders |
+| A5 Frontend | `VITE_API_URL=/api`, as build arg and environment | Production keeps the **relative `/api`**. The live compose already passes it, and D6 verifies the new image has it |
+| A6 Nginx | `/` → 127.0.0.1:5173, `/api/` → 127.0.0.1:8000, Certbot HTTPS, **no `client_max_body_size`** (1 MB default) | D5 adds `client_max_body_size 6m;` to `location /api/` |
+| A8 Ports | 15173 and 18000 free | Staging defaults work |
+
 ## 4. Phase B and C: staging rehearsal (gate G1)
 
 ### B. Get the code to the VM without pushing
 
-On the dev machine, after the release commit:
+On the dev machine (bundle of `b830231`, SHA-256 `295539a3a9c5ed908df8ccf8bc1ec6dc637b4fb0728b5e6676688a27ab6ea4c8`):
 ```powershell
-git bundle create $env:TEMP\coverwise-staging.bundle feature/enterprise-ai
-scp $env:TEMP\coverwise-staging.bundle azureuser@<vm-address>:~/
+$bundle = "C:\Users\ADMINI~1\AppData\Local\Temp\claude\676f478c9f8292fa\75946f8e-034e-4299-a484-4e9ab318c322\scratchpad\coverwise-staging.bundle"
+(Get-FileHash $bundle -Algorithm SHA256).Hash
+scp $bundle azureuser@<vm-address>:/home/azureuser/coverwise-staging.bundle
 ```
 On the VM:
 ```bash
-git clone -b feature/enterprise-ai ~/coverwise-staging.bundle ~/coverwise-staging
-cd ~/coverwise-staging && git log --oneline -1          # must match the local release commit
+cd ~
+sha256sum coverwise-staging.bundle            # must equal the hash above
+git --version && git bundle verify coverwise-staging.bundle
+test ! -e ~/coverwise-staging && git clone -q -b feature/enterprise-ai coverwise-staging.bundle ~/coverwise-staging
+cd ~/coverwise-staging && git log --oneline -1          # b830231
 ```
+
+**Read-only drift check** against production. It only reads `~/coverwise` and writes a report to `~`:
+```bash
+diff ~/coverwise/docker-compose.yml ~/coverwise-staging/docker-compose.yml > ~/drift-compose.txt; echo "compose diff lines: $(wc -l < ~/drift-compose.txt)"
+diff ~/coverwise/frontend/Dockerfile ~/coverwise-staging/frontend/Dockerfile
+diff -rq -x node_modules -x dist -x __pycache__ -x '.env*' -x .git -x data -x logs ~/coverwise ~/coverwise-staging > ~/drift-tree.txt; grep -c . ~/drift-tree.txt
+```
+Send `~/drift-compose.txt` and `~/drift-tree.txt`. They contain no secrets, because the compose file uses `${VARS}`, but glance over them first. They show exactly which live-only edits D4 must keep.
 
 ### C. Rehearse, test and verify
 
 ```bash
 cd ~/coverwise-staging
-bash scripts/vm/staging.sh all        # or step by step: preflight, up, upgrade, test, rollback-drill
+bash scripts/vm/staging.sh preflight      2>&1 | tee -a ~/staging-run.log
+bash scripts/vm/staging.sh up             2>&1 | tee -a ~/staging-run.log
+bash scripts/vm/staging.sh upgrade        2>&1 | tee -a ~/staging-run.log
+bash scripts/vm/staging.sh test           2>&1 | tee -a ~/staging-run.log
+bash scripts/vm/staging.sh rollback-drill 2>&1 | tee -a ~/staging-run.log
+bash scripts/vm/staging.sh tunnel
 ```
+Run them one at a time and stop at the first `ERROR`. Each step ends with "Live stack unchanged: 11 containers…".
+
+**Staging vs production URL:**
+- The staging frontend is built with `http://localhost:18000/api`, because no Nginx sits in front of it and you reach it through the tunnel.
+- Production keeps the relative `/api` behind Nginx.
+- The client code (`API_URL` in `frontend/src/api/client.js`) treats both the same, so only the base URL differs.
 
 `scripts/vm/staging.sh` (with `docker-compose.staging.yml`):
 
@@ -124,7 +159,7 @@ sudo docker compose exec -T postgres pg_dumpall -U postgres | gzip > ~/backups/c
 gunzip -t ~/backups/coverwise-db-$TS.sql.gz && ls -lh ~/backups/coverwise-db-$TS.sql.gz
 sudo cp .env ~/backups/env-$TS && sudo chown azureuser: ~/backups/env-$TS && chmod 600 ~/backups/*
 cp docker-compose.yml ~/backups/docker-compose-$TS.yml
-git rev-parse HEAD > ~/backups/commit-$TS.txt 2>/dev/null || sudo tar czf ~/backups/app-dir-$TS.tgz --exclude=.env -C /home/azureuser coverwise
+sudo tar czf ~/backups/app-dir-$TS.tgz --exclude=.env -C /home/azureuser coverwise && sudo chown azureuser: ~/backups/app-dir-$TS.tgz
 
 # D2 Baseline row counts (compare after deploy)
 for q in "coverwise_auth:users" "coverwise_policy:policies" "coverwise_payment:payments" "coverwise_claims:claims"; do
@@ -140,19 +175,62 @@ done
 sudo docker images 'coverwise-rollback/*'; cat ~/backups/images-$TS.txt
 ```
 
-**D4. Update the code** (the path decided by A4):
-- Git checkout: `git fetch origin && git merge --ff-only origin/main` (after G2). Re-apply any live-only edits recorded in A4.
-- Otherwise: `rsync -a --exclude .git --exclude .env --exclude .staging ~/coverwise-staging/ ./`. Then restore live-only edits from `~/backups/docker-compose-$TS.yml`.
-- Either way, check: `git diff`/`diff` shows only the expected changes, and `sudo docker compose config --quiet` passes.
+**D4. Update the code.** The live directory is not a git checkout and its compose file has live-only edits (localhost binds, `VITE_API_URL=/api`). The D1 tarball `app-dir-$TS.tgz` is the code backup.
+
+*Code:* copy only the three image sources that change, from the rehearsed staging checkout. Preview first, then copy:
+```bash
+for d in services/common services/claims-service api-gateway frontend; do
+  rsync -a --dry-run --itemize-changes --exclude node_modules --exclude dist --exclude '.env*' --exclude __pycache__ ~/coverwise-staging/$d/ ./$d/
+done | less        # review; keep any live-only edit in frontend/Dockerfile shown by the G1 drift check
+for d in services/common services/claims-service api-gateway frontend; do
+  rsync -a --exclude node_modules --exclude dist --exclude '.env*' --exclude __pycache__ ~/coverwise-staging/$d/ ./$d/
+done
+```
+`services/common` is shared, but only the claims and gateway images are rebuilt. The other services keep their current images until they are rebuilt on purpose.
+
+*Compose:* **edit the live `docker-compose.yml` in place.** Never copy the repo version over it. Add exactly these lines, with indentation matching the file:
+```yaml
+  claims-service:
+    environment:
+      CLAIM_DOCUMENTS_DIR: /data/claim-documents      # add under the existing environment
+    volumes:
+      - claimdocs:/data/claim-documents                # new key on claims-service
+  api-gateway:
+    environment:
+      GATEWAY_AI_ROUTES: "false"                       # add under the existing environment
+volumes:
+  pgdata:                                              # already there (maps to coverwise_pgdata)
+  claimdocs:                                           # new -> creates coverwise_claimdocs
+```
+Leave the frontend's `VITE_API_URL: /api` build arg and environment exactly as they are. AI features are off by the Dockerfile default (`VITE_ENABLE_AI_FEATURES=false`).
+
+Then check:
+```bash
+diff ~/backups/docker-compose-$TS.yml docker-compose.yml    # only the four additions above
+sudo docker compose config --quiet && echo "compose valid"
+sudo docker compose config | grep -nE 'VITE_API_URL|GATEWAY_AI_ROUTES|CLAIM_DOCUMENTS_DIR|claimdocs|127.0.0.1:'   # /api kept, localhost binds kept
+```
+(The last command prints only the matching lines, never the full config with secrets.)
+
+**D5. Nginx upload size.** Nginx's 1 MB default would block uploads over 1 MB with its own 413 page.
+```bash
+CONF=$(sudo grep -rl 'location /api/' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null); echo "$CONF"
+sudo cp "$CONF" ~/backups/nginx-site-$TS.conf
+sudo nano "$CONF"     # inside every "location /api/ {" block (the HTTPS server; also HTTP if it proxies too) add:
+                      #     client_max_body_size 6m;
+sudo nginx -t && sudo systemctl reload nginx            # reload keeps connections; certbot settings untouched
+```
+Check it from outside, without creating anything. An unauthenticated 3 MB request should now reach the gateway (401), not Nginx's 413:
+```bash
+head -c 3000000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/octet-stream' --data-binary @- https://<domain>/api/claims/1/documents
+```
+6m (6,291,456 bytes) is just above the gateway's own 6,000,000-byte limit for this route, so the gateway's friendly "5 MB" message is what users see. Other API routes keep the gateway's 1 MB limit.
 
 ```bash
-# D5 Nginx upload size, only if A6 showed no limit of 6 MB or more for the API location
-#     add inside that location block:  client_max_body_size 6m;
-sudo nginx -t && sudo systemctl reload nginx            # zero-downtime reload
-
 # D6 Build new images while the old containers keep serving (no downtime)
-sudo docker compose build claims-service api-gateway
-sudo docker compose build --build-arg VITE_API_URL=<value from A5> frontend
+sudo docker compose build claims-service api-gateway frontend      # frontend picks up VITE_API_URL=/api from the live compose
+sudo docker image inspect "$(sudo docker compose config --images | grep frontend)" -f '{{range .Config.Env}}{{println .}}{{end}}' | grep VITE_
+#   must show VITE_API_URL=/api and VITE_ENABLE_AI_FEATURES=false. If not, stop: nothing has been swapped yet
 
 # D7 Swap only the three services (the downtime window, about 10-20 s)
 sudo docker compose up -d --no-deps --no-build claims-service api-gateway frontend
@@ -199,8 +277,12 @@ This points each service's image name (recorded in D3) back at the pre-deploymen
 - **No database restore** is needed for a code rollback.
 
 **Afterwards, align the code with what's running:**
-- `git checkout $(cat ~/backups/commit-$TS.txt)`, or restore `app-dir-$TS.tgz`;
-- `cp ~/backups/docker-compose-$TS.yml docker-compose.yml`.
+- Restore the four code folders from the D1 tarball:
+  ```bash
+  mkdir -p /tmp/cw-restore && sudo tar xzf ~/backups/app-dir-$TS.tgz -C /tmp/cw-restore
+  for d in services/common services/claims-service api-gateway frontend; do sudo rsync -a --delete /tmp/cw-restore/coverwise/$d/ ./$d/; done
+  ```
+- Keep the edited compose file. The drill showed the old images work with it, and recreating containers just to drop the additions would cost another blip. Restore `~/backups/docker-compose-$TS.yml` at the next planned restart, if wanted.
 - A later `docker compose up --build` then rebuilds the old version. Compose never deletes the volume by itself.
 - Revert the Nginx line only if it causes a problem; a larger upload limit is harmless.
 
@@ -210,7 +292,7 @@ This points each service's image name (recorded in D3) back at the pre-deploymen
 
 | Risk | Mitigation |
 |---|---|
-| Live configuration differs from the repo (compose edits, build args) | A4/A5 record them; D4 carries them over; `docker compose config` before the swap |
+| Live configuration differs from the repo (localhost binds, `VITE_API_URL=/api`) | Live compose is edited in place, never replaced (D4); G1 drift report; D6 checks `/api` in the new frontend image before any swap |
 | Nginx blocks uploads over 1 MB | A6 check; D5 adds `client_max_body_size 6m` with a zero-downtime reload |
 | Build pulls newer base-image patches | Staging tests exactly the images the same build produces. Build production on the same day |
 | VM memory/CPU pressure from OCR | Staging measures it with limits. OCR is one background task per upload, max 5 pages. Add a `cpus` limit to claims-service later if needed |

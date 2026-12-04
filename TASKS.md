@@ -106,3 +106,50 @@ Legend: `[x]` done & validated · `[~]` in progress · `[ ]` pending · `[!]` bl
 - [x] Deployment and rollback plan: `docs/deployment-claim-documents.md`.
 - [ ] Run the staging rehearsal on the VM and check the admin UI manually there (approval gate G1).
 - [ ] Production deployment (gate G3), after a successful rehearsal.
+
+## Local feature phases (2026-12-04): Azure VM deleted, deployment paused
+The staging rehearsal (G1) and production deployment (G3) above are **paused**. The training VM was deleted during routine cleanup. The scripts and plan are kept for redeployment. No Azure resources, paid calls or pushes without approval.
+
+- [x] Phase 1: Digital KYC (customer-service):
+  - consent-gated upload of PAN, Aadhaar, passport or driving licence;
+  - local OCR, ID-format and checksum checks (Verhoeff for Aadhaar), name/DOB/expiry cross-checks against the profile, and duplicate or re-used ID detection;
+  - masked IDs only, with HMAC hashes for matching;
+  - manual admin verify or reject, with re-run of the checks;
+  - identity fields locked while KYC is open.
+
+  Shared OCR, upload validation, matching and PII helpers moved to `coverwise_common`. Frontend: KYC card on Profile and a KYC tab in Admin. Tests: 23 service, 13 Vitest, 1 live.
+- [x] Phase 2: Security guardrails:
+  - obfuscation-resistant prompt-injection checks (NFKC, zero-width, l33t, spaced, base64), detection of requests for other customers' data, prompt-leak output check and indirect-injection scanner;
+  - Indian-ID PII masking, also applied to JSON logs, with secret keys redacted;
+  - gateway sliding-window rate limits (login and register per IP, chat and uploads per user, general per IP), returning 429 with Retry-After; X-Forwarded-For is trusted only from known proxies;
+  - security headers and `Cache-Control: no-store` on the API;
+  - per-account login lockout (5 failures in 15 minutes, unknown emails included).
+
+  Tests: 28 common, 5 gateway, 2 auth, 4 live.
+- [x] Phase 3: Hallucination reduction:
+  - sentence-level grounding: citation coverage, numbers must appear in the cited chunk, lexical support; unsupported sentences are dropped, and an answer with none left is refused (`ungrounded`);
+  - prompt-leak output check;
+  - scope refusals (account-specific, claim decisions, advice) before retrieval;
+  - indirect-injection filter at query time;
+  - `grounding` field in responses.
+
+  Tests: 22 common, 10 rag.
+- [x] Phase 4: RAG review (targeted, no rebuild):
+  - plan-name document filter: hit@1 0.91 → 0.985, MRR 0.948 → 0.988, citation accuracy 0.909 → 0.985;
+  - relative similarity cutoff, at most 3 chunks per document, duplicate chunks removed;
+  - the fake model ignores plan-name words when choosing a sentence (fact accuracy 0.38 → 0.95, offline only);
+  - new answer evaluation (`ai-eval.ps1 -Answers`) with 10 refusal cases.
+- [x] Phase 5: `scripts/deploy/`:
+  - `azure-create-vm.ps1` (print-only unless `-Execute`), `push-to-vm.ps1` (`git archive`, `-DryRun`);
+  - `bootstrap-vm.sh`, `generate-env.sh`, `deploy.sh` (automatic rollback), `rollback.sh`, `backup.sh`, `restore.sh`;
+  - `docker-compose.prod.yml` and the Nginx template (`client_max_body_size 6m`).
+
+  Checked with `bash -n`, `docker compose config` and dry runs. **Not yet run on a real VM.**
+- [x] Final validation (2026-12-04):
+  - lint: 0 errors;
+  - unit tests: 273 backend + 70 frontend;
+  - live: 42;
+  - retrieval evaluation: recall@6 1.0, 0 leaks;
+  - answer evaluation passes.
+- [ ] Commit (awaiting approval). No push, no Azure resources, no paid calls.
+- [ ] When the training resources are back: create the VM (cost approval), then `push-to-vm.ps1 -Bootstrap` as a rehearsal.

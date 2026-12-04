@@ -232,6 +232,40 @@ export const reviewClaimDocument = (claimId, docId, decision, note) =>
 export const recheckClaimDocument = (claimId, docId) =>
   request(`${claimDocsPath(claimId)}/${encodeURIComponent(docId)}/recheck`, { method: 'POST' });
 
+// ---- digital KYC (identity verification) ----
+/** Resolves with {status, can_submit, reason, submissions, disclaimer}. */
+export const getMyKyc = () => request('/customers/me/kyc');
+/** Submits one identity document (multipart: file, doc_type, consent). Resolves with the submission. */
+export async function submitKyc(file, docType, consent) {
+  const data = new FormData();
+  data.append('file', file);
+  data.append('doc_type', docType);
+  data.append('consent', consent ? 'true' : 'false');
+  const res = await fetchOk('/customers/me/kyc', { method: 'POST', body: data, headers: { Accept: 'application/json' } });
+  return res.json();
+}
+/** Downloads a KYC document (owner or admin) and saves it via a temporary object URL. */
+export async function downloadKycFile(id, filename) {
+  const res = await fetchOk(`/customers/kyc/${encodeURIComponent(id)}/file`);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename || `kyc-document-${id}`;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+export const adminListKyc = (status) => request('/customers/kyc', { query: { status } });
+export const adminGetKyc = (id) => request(`/customers/kyc/${encodeURIComponent(id)}`);
+export const reviewKyc = (id, decision, note) =>
+  request(`/customers/kyc/${encodeURIComponent(id)}/review`, {
+    method: 'POST',
+    body: note ? { decision, note } : { decision },
+  });
+export const recheckKyc = (id) => request(`/customers/kyc/${encodeURIComponent(id)}/recheck`, { method: 'POST' });
+
 // ---- notifications ----
 export const listNotifications = () => request('/notifications');
 export const getUnreadCount = () => request('/notifications/unread-count');

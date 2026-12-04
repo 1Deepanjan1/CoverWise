@@ -123,6 +123,28 @@ To change them, edit `.env`, then stop the stack, delete `data\auth.db` and star
 
 Details: [ARCHITECTURE.md §16](ARCHITECTURE.md).
 
+## Digital KYC
+**Customers** (**Profile › Identity verification**):
+- Upload one identity document: PAN, Aadhaar, passport or driving licence (PDF, JPG or PNG, ≤ 5 MB). Consent is required.
+- Local checks read the ID number, name, date of birth and expiry. They validate the number's format (and the Aadhaar checksum) and compare the details with the profile.
+- The customer sees *Checking…*, then *Under review*, then *Verified* or *Rejected* (with the reviewer's note); a rejected customer can resubmit.
+- Name and date of birth are locked while KYC is open.
+
+**Admins** (**Admin › KYC**): review the extracted details against the profile, the findings and a masked OCR preview; download the file; verify or reject (a note is required to reject); re-run the checks.
+
+**Privacy:** ID numbers are stored masked (last 4) with a keyed hash for duplicate detection, never in full. The automatic checks never verify anyone; only an admin can. Use fictional documents only. Details: [ARCHITECTURE.md §17](ARCHITECTURE.md).
+
+## Security guardrails and grounded answers
+- **Rate limits** at the gateway (login, registration, chat, uploads, general) return 429 with `Retry-After`. Accounts lock for 15 minutes after 5 wrong passwords.
+- **Security headers** are added, and API responses are never cached.
+- **The Policy Assistant:**
+  - refuses obfuscated prompt injection, requests for other customers' data, account-specific questions, claim-decision predictions and financial or legal advice;
+  - removes injected document text before the model sees it;
+  - masks personal identifiers in questions, answers and logs.
+- **Answers keep only sentences** that cite a document and whose numbers and wording appear in it. Otherwise the assistant says it couldn't find the answer.
+
+Details: [ARCHITECTURE.md §18–19](ARCHITECTURE.md).
+
 ## AI Policy Assistant
 Customers click **Ask CoverWise** to ask about coverage, waiting periods, exclusions and claims. Answers come only from uploaded documents, with citation chips; otherwise the assistant says the documents don't cover it. On a plan page, answers are limited to that plan's documents and the general guides. Admins upload and manage documents in **Admin › Knowledge base**.
 
@@ -171,9 +193,9 @@ Microsoft lists gpt-4.1-mini as deprecated, retiring 2027-04-14, so plan to swit
 | Script | What it runs | Last result |
 |---|---|---|
 | `lint.ps1` | Ruff + ESLint | 0 errors |
-| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 181 backend + 54 frontend passed |
-| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant and claim documents | 37 passed |
-| `ai-eval.ps1` | Retrieval evaluation on 67 golden questions + an access-leak probe | recall@6 1.00, 0 leaks (fake provider) |
+| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 273 backend + 70 frontend passed |
+| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant, claim documents, KYC, rate limits and lockout | 42 passed |
+| `ai-eval.ps1 [-Answers]` | Retrieval evaluation on 67 golden questions plus an access-leak probe. `-Answers` adds the answer evaluation (grounding, citations, 10 refusal cases) | hit@1 0.985, recall@6 1.00, 0 leaks; answers: citation accuracy 0.97, refusals 10/10 (fake provider) |
 | `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |
 
 Details in [HARNESS.md](HARNESS.md).
@@ -189,7 +211,11 @@ docker compose down
 
 In containers the AI features are switched off (`GATEWAY_AI_ROUTES=false` on the gateway, `VITE_ENABLE_AI_FEATURES=false` in the frontend build) until the AI services are deployed too.
 
-A live deployment of the core platform runs on an Azure VM behind Nginx with HTTPS. That host's configuration (Nginx, TLS, its `.env`) is deliberately **not** in this repository. Releases are rehearsed first in an isolated staging copy on the same VM (`scripts/vm/staging.sh`, `docker-compose.staging.yml`); see [docs/deployment-claim-documents.md](docs/deployment-claim-documents.md) for the deployment and rollback plan.
+The core platform ran on an Azure VM behind Nginx with HTTPS until the training environment was reset on 2026-12-04. Deployment is paused.
+
+To redeploy, use [`scripts/deploy/`](scripts/deploy/README.md): create the VM (print-only unless `-Execute`), push a committed release over SSH, then bootstrap Docker, Nginx and TLS, generate secrets, and deploy with automatic rollback, backups and restore. The VM's `.env` is generated on the VM and never stored in the repository.
+
+The staging-rehearsal tooling for upgrading a running VM (`scripts/vm/staging.sh`, `docker-compose.staging.yml`, [docs/deployment-claim-documents.md](docs/deployment-claim-documents.md)) is kept.
 
 ## Project structure
 ```

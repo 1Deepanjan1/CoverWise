@@ -1,6 +1,7 @@
 """Live test suites: run against the running stack through the API gateway (scripts/e2e.ps1)."""
 
 import os
+import random
 import uuid
 from pathlib import Path
 
@@ -56,7 +57,13 @@ def make_pdf(lines: list[str]) -> bytes:
 
 @pytest.fixture(scope="session")
 def http():
-    with httpx.Client(timeout=15.0) as client:
+    # Each request looks like a different client (benchmark range 198.18.0.0/15) so the gateway's per-IP rate limits,
+    # which see every local request as 127.0.0.1, don't throttle the suite. test_security.py tests the limits.
+    def spread(request: httpx.Request) -> None:
+        ip = f"198.{random.randint(18, 19)}.{random.randint(0, 255)}.{random.randint(1, 254)}"
+        request.headers.setdefault("X-Forwarded-For", ip)
+
+    with httpx.Client(timeout=15.0, event_hooks={"request": [spread]}) as client:
         try:
             client.get(f"{GATEWAY}/health").raise_for_status()
         except httpx.HTTPError as exc:  # fail loudly, never skip silently

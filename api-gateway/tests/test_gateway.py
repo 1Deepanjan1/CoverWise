@@ -83,6 +83,10 @@ def test_body_limits_per_route(client):
     r = client.post("/api/claims/7/documents", content=b"x" * 6_500_000, headers=h)
     assert r.status_code == 413 and "5 MB" in r.json()["error"]["message"]
     assert client.post("/api/claims/7/review", content=big, headers=h).status_code == 413
+    # KYC: one identity document of up to 5 MB; the rest of the customer API stays at 1 MB
+    assert client.post("/api/customers/me/kyc", content=b"x" * 5_400_000, headers=h).status_code == 200
+    assert client.post("/api/customers/me/kyc", content=b"x" * 6_500_000, headers=h).status_code == 413
+    assert client.put("/api/customers/me", content=big, headers=h).status_code == 413
 
 
 def test_download_headers_pass_through_but_not_cookies(client):
@@ -104,3 +108,51 @@ def test_cors_allows_only_configured_origin(client):
         headers={"Origin": "http://evil.example", "Access-Control-Request-Method": "GET"},
     )
     assert "access-control-allow-origin" not in bad.headers
+
+
+def test_security_headers_on_every_response(client):
+    r = client.get("/api/catalog/plans")
+    assert r.headers["x-frame-options"] == "DENY" and r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["cache-control"] == "no-store"
+    assert "camera=()" in r.headers["permissions-policy"]
+    assert client.get("/api/policies").headers["x-frame-options"] == "DENY"  # errors too
+
+
+def test_login_is_rate_limited_per_ip(client, upstream, monkeypatch):
+    monkeypatch.setenv("RATE_LIMITS", "login=3/60")
+    for _ in range(3):
+        assert client.post("/api/auth/login", json={"email": "a@b.test", "password": "x"}).status_code == 200
+    r = client.post("/api/auth/login", json={"email": "a@b.test", "password": "x"})
+    assert r.status_code == 429 and r.json()["error"]["code"] == "RATE_LIMITED"
+    assert 1 <= int(r.headers["retry-after"]) <= 60
+    assert len(upstream.requests) == 3  # the blocked attempt never reached auth-service
+    assert client.get("/api/catalog/plans").status_code == 200  # other routes are unaffected
+
+
+def test_forwarded_for_only_trusted_from_known_proxies(monkeypatch):
+    from coverwise_common.ratelimit import client_ip, trusted_networks
+
+    nets = trusted_networks()
+    assert client_ip("203.0.113.9", "198.51.100.1", nets) == "203.0.113.9"  # direct client can't choose a bucket
+    assert client_ip("127.0.0.1", "198.51.100.1", nets) == "198.51.100.1"  # behind our Nginx
+    assert client_ip("127.0.0.1", "198.51.100.7, 10.0.0.5", nets) == "198.51.100.7"  # skip our own hops
+    assert client_ip("127.0.0.1", "spoofed, 198.51.100.7", nets) == "198.51.100.7"  # left-most entries are client-set
+
+
+def test_chat_and_uploads_limited_per_user(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMITS", "chat=2/60,upload=1/600")
+    for _ in range(2):
+        assert client.post("/api/assistant/chat", json={"message": "hi"}, headers=auth_header(5)).status_code == 200
+    assert client.post("/api/assistant/chat", json={"message": "hi"}, headers=auth_header(5)).status_code == 429
+    assert client.post("/api/assistant/chat", json={"message": "hi"}, headers=auth_header(6)).status_code == 200
+    h = {**auth_header(5), "content-type": "application/octet-stream"}
+    assert client.post("/api/customers/me/kyc", content=b"x", headers=h).status_code == 200
+    assert client.post("/api/claims/7/documents", content=b"x", headers=h).status_code == 429
+    assert client.get("/api/claims/7/documents", headers=h).status_code == 200  # reading is not an upload
+
+
+def test_rate_limits_can_be_switched_off(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMITS", "login=1/60")
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
+    for _ in range(3):
+        assert client.post("/api/auth/login", json={"email": "a@b.test", "password": "x"}).status_code == 200

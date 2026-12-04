@@ -1,0 +1,47 @@
+# Production overlay for a single VM behind Nginx (see scripts/deploy/README.md).
+#
+#   docker compose -p coverwise -f docker-compose.yml -f scripts/deploy/docker-compose.prod.yml up -d --build
+#
+# - Only the gateway and the frontend are published, and only on 127.0.0.1: Nginx on the host is the sole entry
+#   point (TLS, body limit, security headers). Services and PostgreSQL get no host ports at all.
+# - The frontend calls the API on the same origin (/api), so CORS is not involved in the browser.
+# - The AI services are not part of this stack (GATEWAY_AI_ROUTES=false in docker-compose.yml, AI UI off).
+# Needs Docker Compose v2.24.4+ for `!reset` (drop a list) and `!override` (replace it).
+
+services:
+  postgres:
+    ports: !reset []
+  auth-service:
+    ports: !reset []
+  customer-service:
+    ports: !reset []
+  catalog-service:
+    ports: !reset []
+  quote-service:
+    ports: !reset []
+  policy-service:
+    ports: !reset []
+  payment-service:
+    ports: !reset []
+  claims-service:
+    ports: !reset []
+  notification-service:
+    ports: !reset []
+
+  api-gateway:
+    ports: !override ["127.0.0.1:8000:8000"]
+    environment:
+      # Nginx reaches the gateway from the Docker bridge network, so trust X-Forwarded-For from private ranges
+      # only; rate limits then key on the real client address.
+      TRUSTED_PROXIES: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      RATE_LIMIT_ENABLED: "true"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+        VITE_ENABLE_AI_FEATURES: "false"
+    environment:
+      VITE_API_URL: /api
+    ports: !override ["127.0.0.1:5173:5173"]

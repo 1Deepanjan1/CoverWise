@@ -1,0 +1,39 @@
+# CoverWise reverse proxy. bootstrap-vm.sh renders this to /etc/nginx/sites-available/coverwise, replacing
+# __SERVER_NAME__. Certbot (optional) then adds the TLS server block and the HTTP→HTTPS redirect.
+
+limit_req_zone $binary_remote_addr zone=coverwise_api:10m rate=20r/s;
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __SERVER_NAME__;
+
+    # One identity or claim document of 5 MB plus multipart overhead; the gateway enforces per-route limits.
+    client_max_body_size 6m;
+    server_tokens off;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+
+    location /api/ {
+        limit_req zone=coverwise_api burst=40 nodelay;
+        proxy_pass http://127.0.0.1:8000;          # no URI: /api/... is passed through unchanged
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;   # replace, never append, what the client sent
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_read_timeout 120s;                   # AI answers (if enabled later) can take longer
+        proxy_buffering off;                       # server-sent events stream through
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:5173;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

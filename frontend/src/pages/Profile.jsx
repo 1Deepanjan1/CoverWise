@@ -1,9 +1,15 @@
 import { useState } from 'react';
-import { getProfile, updateProfile } from '../api/client.js';
+import { downloadKycFile, getProfile, submitKyc, updateProfile } from '../api/client.js';
+import KycSection from '../components/kyc/KycSection.jsx';
 import { Alert, AsyncView, Button, Card, ErrorMessage, FormField } from '../components/ui.jsx';
 import { useAsync } from '../hooks/useAsync.js';
+import { useKyc } from '../hooks/useKyc.js';
 import { todayISO } from '../utils/format.js';
 import { hasErrors } from '../utils/validation.js';
+
+// While KYC is open or verified the service refuses name / date-of-birth changes (409 KYC_LOCKED).
+const KYC_LOCKING = ['PENDING', 'UNDER_REVIEW', 'VERIFIED'];
+const LOCK_HINT = 'Used for identity verification; it cannot be changed while KYC is in progress or verified.';
 
 const FIELDS = ['full_name', 'phone', 'date_of_birth', 'gender', 'address', 'city', 'state', 'pincode'];
 
@@ -16,7 +22,7 @@ function validate(v) {
   };
 }
 
-function ProfileForm({ profile }) {
+function ProfileForm({ profile, identityLocked }) {
   const [v, setV] = useState(() => Object.fromEntries(FIELDS.map((f) => [f, profile[f] ?? ''])));
   const [errors, setErrors] = useState({});
   const [pending, setPending] = useState(false);
@@ -53,8 +59,8 @@ function ProfileForm({ profile }) {
     }
   }
 
-  const input = (name, label, props = {}) => (
-    <FormField label={label} error={errors[name]}>
+  const input = (name, label, props = {}, hint) => (
+    <FormField label={label} error={errors[name]} hint={hint}>
       <input name={name} value={v[name]} onChange={change} onBlur={blur} {...props} />
     </FormField>
   );
@@ -62,12 +68,12 @@ function ProfileForm({ profile }) {
   return (
     <form className="form" onSubmit={submit} noValidate>
       <div className="form-grid">
-        {input('full_name', 'Full name', { autoComplete: 'name' })}
+        {input('full_name', 'Full name', { autoComplete: 'name' }, identityLocked ? LOCK_HINT : undefined)}
         <FormField label="Email" hint="Email cannot be changed.">
           <input value={profile.email || ''} readOnly disabled />
         </FormField>
         {input('phone', 'Phone', { type: 'tel', autoComplete: 'tel' })}
-        {input('date_of_birth', 'Date of birth', { type: 'date', max: todayISO() })}
+        {input('date_of_birth', 'Date of birth', { type: 'date', max: todayISO() }, identityLocked ? LOCK_HINT : undefined)}
         <FormField label="Gender">
           <select name="gender" value={v.gender} onChange={change}>
             <option value="">Prefer not to say</option>
@@ -84,7 +90,13 @@ function ProfileForm({ profile }) {
         {input('state', 'State', { autoComplete: 'address-level1' })}
       </div>
       {saved && <Alert tone="success"><p>Profile saved.</p></Alert>}
-      <ErrorMessage error={error} />
+      {error?.code === 'KYC_LOCKED' ? (
+        <div className="alert alert-warning" role="alert">
+          <p><strong>Name and date of birth are locked. </strong>{error.message}</p>
+        </div>
+      ) : (
+        <ErrorMessage error={error} />
+      )}
       <div>
         <Button type="submit" loading={pending}>{pending ? 'Saving…' : 'Save changes'}</Button>
       </div>
@@ -94,6 +106,13 @@ function ProfileForm({ profile }) {
 
 export default function Profile() {
   const profile = useAsync(getProfile, []);
+  const kyc = useKyc();
+  const identityLocked = KYC_LOCKING.includes(kyc.data?.status);
+
+  async function sendKyc(file, docType, consent) {
+    await submitKyc(file, docType, consent);
+    kyc.reload(); // the new submission is PENDING, so the hook polls until the checks finish
+  }
   return (
     <div className="container page" style={{ maxWidth: 860 }}>
       <div className="page-header">
@@ -104,7 +123,16 @@ export default function Profile() {
       </div>
       <Card>
         <AsyncView state={profile} loadingLabel="Loading profile…" isEmpty={(d) => !d}>
-          {(p) => <ProfileForm profile={p} />}
+          {(p) => <ProfileForm profile={p} identityLocked={identityLocked} />}
+        </AsyncView>
+      </Card>
+      <Card as="section" aria-labelledby="kyc-title" style={{ marginTop: 'var(--space-4)' }}>
+        <h2 id="kyc-title" className="card-title">Identity verification (KYC)</h2>
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Verify your identity once with a government ID. Your name and date of birth must be saved in your profile first.
+        </p>
+        <AsyncView state={kyc} loadingLabel="Loading verification status…" isEmpty={(d) => !d}>
+          {(k) => <KycSection kyc={k} onSubmit={sendKyc} onDownload={(s) => downloadKycFile(s.id, s.filename)} />}
         </AsyncView>
       </Card>
     </div>

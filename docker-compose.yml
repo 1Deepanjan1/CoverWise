@@ -59,6 +59,9 @@ services:
     environment:
       <<: *service-env
       CUSTOMER_DATABASE_URL: postgresql+psycopg://cw_customer:${CUSTOMER_DB_PASSWORD}@postgres:5432/coverwise_customer
+      KYC_DOCUMENTS_DIR: /data/kyc-documents
+    volumes:
+      - kycdocs:/data/kyc-documents
     ports: ["8002:8002"]
 
   catalog-service:
@@ -141,3 +144,4 @@ services:
 volumes:
   pgdata:
   claimdocs:
+  kycdocs:

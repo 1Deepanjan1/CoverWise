@@ -20,6 +20,7 @@ class Filters:
     visibility: list[str]
     category: str | None = None
     plan_id: int | None = None
+    document_ids: list[int] | None = None  # plan documents the question names; general guides stay eligible
 
 
 def vector_literal(vec) -> str:
@@ -79,7 +80,25 @@ def _filter_sql(f: Filters, alias: str = "") -> tuple[str, dict]:
     if f.plan_id:
         sql += f" AND ({p}plan_id = :pid OR {p}plan_id IS NULL)"
         params["pid"] = f.plan_id
+    if f.document_ids:
+        sql += f" AND ({p}document_id IN :docs OR {p}plan_id IS NULL)"
+        params["docs"] = f.document_ids
     return sql, params
+
+
+def _bind(sql, params: dict):
+    """Expand the list parameters (IN clauses) present in this query."""
+    return sql.bindparams(*(bindparam(name, expanding=True) for name in ("vis", "docs") if name in params))
+
+
+def plan_documents(db: Session, visibility: list[str]) -> list[tuple[int, str]]:
+    """(document_id, title) of active plan-specific documents, for matching plan names in questions."""
+    rows = db.execute(
+        select(Chunk.document_id, Chunk.title)
+        .where(Chunk.is_active, Chunk.plan_id.is_not(None), Chunk.visibility.in_(visibility))
+        .distinct()
+    ).all()
+    return [(r[0], r[1]) for r in rows]
 
 
 def _keyword_terms(query: str) -> list[str]:
@@ -99,13 +118,11 @@ def vector_search(db: Session, qvec: list[float], f: Filters, k: int) -> list[tu
         sql = text(
             f"SELECT id, 1 - (embedding <=> CAST(:q AS vector)) AS sim FROM chunks WHERE {where} "  # noqa: S608
             "ORDER BY embedding <=> CAST(:q AS vector) LIMIT :k"
-        ).bindparams(bindparam("vis", expanding=True))
-        rows = db.execute(sql, {**params, "q": vector_literal(qvec), "k": k}).all()
+        )
+        rows = db.execute(_bind(sql, params), {**params, "q": vector_literal(qvec), "k": k}).all()
         return [(r[0], float(r[1])) for r in rows]
-    sql = text(f"SELECT id, embedding FROM chunks WHERE {where}").bindparams(  # noqa: S608 - constant fragment
-        bindparam("vis", expanding=True)
-    )
-    rows = db.execute(sql, params).all()
+    sql = text(f"SELECT id, embedding FROM chunks WHERE {where}")  # noqa: S608 - constant fragment
+    rows = db.execute(_bind(sql, params), params).all()
     if not rows:
         return []
     ids = np.array([r[0] for r in rows])
@@ -133,7 +150,7 @@ def keyword_search(db: Session, query: str, f: Filters, k: int) -> list[int]:
             f"WHERE chunks_fts MATCH :m AND {where} ORDER BY bm25(chunks_fts) LIMIT :k"
         )
         params["m"] = " OR ".join(f'"{t}"' for t in terms)
-    rows = db.execute(sql.bindparams(bindparam("vis", expanding=True)), {**params, "k": k}).all()
+    rows = db.execute(_bind(sql, params), {**params, "k": k}).all()
     return [r[0] for r in rows]
 
 

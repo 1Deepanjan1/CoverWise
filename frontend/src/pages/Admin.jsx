@@ -3,17 +3,22 @@ import * as api from '../api/client.js';
 import { ClaimsTable, PaymentsTable, PlansTable, PoliciesTable } from '../components/admin/AdminTables.jsx';
 import ClaimReview from '../components/admin/ClaimReview.jsx';
 import KnowledgeBase from '../components/admin/KnowledgeBase.jsx';
+import KycQueue from '../components/admin/KycQueue.jsx';
+import KycReview from '../components/admin/KycReview.jsx';
 import PlanEditor from '../components/admin/PlanEditor.jsx';
 import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components/ui.jsx';
+import { useAdminKyc } from '../hooks/useAdminKyc.js';
 import { useAsync } from '../hooks/useAsync.js';
 import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
 import { aiFeaturesEnabled } from '../utils/features.js';
 import { formatCurrency } from '../utils/format.js';
+import { KYC_FILTERS } from '../utils/kyc.js';
 
 const TABS = [
   ['overview', 'Overview'],
   ['plans', 'Plans'],
   ['claims', 'Claims review'],
+  ['kyc', 'KYC'],
   ['policies', 'Policies'],
   ['payments', 'Payments'],
   ['knowledge', 'Knowledge base'],
@@ -34,6 +39,8 @@ function Stat({ label, value, sub }) {
 export default function Admin() {
   const [tab, setTab] = useState('overview');
   const [claimFilter, setClaimFilter] = useState('');
+  const [kycOpened, setKycOpened] = useState(false); // KYC data is loaded only once its tab is opened
+  const kyc = useAdminKyc(kycOpened);
   const plans = useAsync(api.adminListPlans, []);
   const providers = useAsync(api.getProviders, []);
   const claims = useAsync(() => api.adminListClaims(claimFilter), [claimFilter]);
@@ -146,7 +153,7 @@ export default function Admin() {
       </div>
       <div className="tabs" role="tablist" aria-label="Admin sections">
         {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} className="tab" onClick={() => setTab(id)}>
+          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} className="tab" onClick={() => { setTab(id); if (id === 'kyc') setKycOpened(true); }}>
             {label}
           </button>
         ))}
@@ -194,6 +201,23 @@ export default function Admin() {
           </>
         )}
 
+        {tab === 'kyc' && (
+          <>
+            <div className="row-between" style={{ marginBottom: 16 }}>
+              <h2 style={{ margin: 0 }}>Identity verification (KYC)</h2>
+              <div className="field" style={{ minWidth: 200 }}>
+                <label htmlFor="kyc-filter">Show</label>
+                <select id="kyc-filter" value={kyc.filter} onChange={(e) => kyc.setFilter(e.target.value)}>
+                  {KYC_FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </div>
+            </div>
+            <AsyncView state={kyc.list} loadingLabel="Loading KYC submissions…" empty={<EmptyState title="No KYC submissions in this queue" message="Try another filter." />}>
+              {(list) => <KycQueue submissions={list} onOpen={(s) => kyc.open(s.id)} />}
+            </AsyncView>
+          </>
+        )}
+
         {tab === 'policies' && (
           <AsyncView state={policies} loadingLabel="Loading policies…" empty={<EmptyState title="No policies yet" />}>
             {(list) => <PoliciesTable policies={list} />}
@@ -224,6 +248,7 @@ export default function Admin() {
       </section>
 
       {editing && <PlanEditor plan={editing === 'new' ? null : editing} providers={providers.data || []} onSave={savePlan} onClose={() => setEditing(null)} />}
+      {kyc.selectedId && <KycReview state={kyc.detail} actions={kyc.actions} onClose={kyc.close} />}
       {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} documents={reviewDocs} documentActions={documentActions} />}
     </div>
   );

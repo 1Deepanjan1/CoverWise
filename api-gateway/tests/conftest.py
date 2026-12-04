@@ -13,7 +13,7 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.main import app  # noqa: E402
+from app.main import app, limiter  # noqa: E402
 
 
 class Upstream:
@@ -52,6 +52,7 @@ def upstream():
 
 @pytest.fixture()
 def client(upstream):
+    limiter.reset()
     with TestClient(app) as c:
         app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(upstream.handler))
         yield c

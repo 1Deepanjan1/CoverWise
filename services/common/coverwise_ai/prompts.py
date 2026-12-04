@@ -58,3 +58,19 @@ def build_condense_messages(question: str, history: list[dict]) -> list[dict]:
         {"role": "system", "content": SYSTEM_CONDENSE},
         {"role": "user", "content": f"Conversation:\n{convo}\n\nQUESTION: {question}"},
     ]
+
+
+# Refusals for questions the documents can't answer safely (see guardrails.classify_scope).
+SCOPE_TEXTS = {
+    "account_specific": (
+        "I can't see your account. Your policies, payments and claim status are on your Dashboard and Claims pages."
+    ),
+    "claim_decision": (
+        "I can't predict or make claim decisions. Every claim is reviewed by the CoverWise claims team; I can explain "
+        "what the policy documents say about cover and the claim process."
+    ),
+    "advice": (
+        "I can't give personal financial, tax or legal advice. I can explain what the policy documents say, and you "
+        "can compare plans side by side on the Compare page."
+    ),
+}

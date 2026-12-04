@@ -68,6 +68,7 @@ class ChatResponse(BaseModel):
     reason: str | None = None
     cached: bool = False
     pii_masked: bool = False
+    grounding: dict | None = None  # {"supported_sentences", "dropped_sentences", "score"} for answered questions
 
 
 class FeedbackRequest(BaseModel):

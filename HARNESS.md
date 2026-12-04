@@ -135,3 +135,20 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 | Configuration | `OCR_ENGINE` (`tesseract` / `none`), `TESSERACT_CMD`, `CLAIM_DOCUMENTS_DIR` (default `data/claim-documents`; Docker volume `claimdocs`) |
 | VM staging | `bash scripts/vm/staging.sh all` on the VM, from a separate checkout. Rehearses upgrade and rollback against copies of the live images in project `coverwise-staging` (localhost ports, own volumes and secrets). Runs the image tests with real Tesseract and the live e2e, and checks the live containers are untouched. Plan: `docs/deployment-claim-documents.md` |
 | Observe | `logs/claims-service.log`: `document_uploaded`, `document_checked` (with status), `document_check_failed`. No file contents or OCR text are logged |
+
+## 9. KYC, security and grounding harness (2026-12-04)
+| Item | Detail |
+|---|---|
+| KYC | `services/customer-service/tests/test_kyc.py` (23 tests) with fictional documents from `tests/kyc_docs.py`: real Tesseract on generated card images, plus text PDFs. Live: `tests/e2e/test_kyc.py`. Frontend: `src/test/kyc.test.jsx` (13) |
+| Guardrails | `services/common/tests/test_security_guards.py`: obfuscated injection, exfiltration, PII, log masking, limiter. Gateway tests for limits and headers. Auth tests for lockout. Live: `tests/e2e/test_security.py` (headers, per-IP login limit, account lockout, injection refusal) |
+| Grounding | `services/common/tests/test_grounding.py`, plus rag-service tests for scope refusals, dropped invented numbers, ungrounded refusal, prompt leak, planted chunk, per-document cap, plan-name filter |
+| Evaluation | `.\scripts\ai-eval.ps1 -Answers` adds `tests/ai_eval/run_answer_eval.py`. Free with the fake provider; with Azure configured every question is a paid call |
+| Live rate limits | `tests/conftest.py` gives each live request a random fictional `X-Forwarded-For` (198.18.0.0/15), so the suite isn't throttled. `test_security.py` uses its own fixed address to test the limits |
+| Deploy scripts | `bash -n` on `scripts/deploy/*.sh`; `docker compose -f docker-compose.yml -f scripts/deploy/docker-compose.prod.yml config` (only gateway and frontend published, on 127.0.0.1); PowerShell parse checks plus `push-to-vm.ps1 -DryRun` and `azure-create-vm.ps1` (prints only) |
+
+**Results (2026-12-04, native SQLite stack):**
+- `lint.ps1`: 0 errors.
+- `test.ps1`: 273 backend + 70 frontend passed.
+- `e2e.ps1`: 42 passed.
+- Retrieval evaluation: hit@1 0.985, recall@6 1.0, MRR 0.988, fact coverage@3 0.974, 0 leaks.
+- Answer evaluation (fake model): answer rate 1.0, fact accuracy 0.946, citation accuracy 0.97, grounding score 1.0, refusal accuracy 10/10.

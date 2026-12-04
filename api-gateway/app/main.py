@@ -6,6 +6,7 @@ blocking /internal routes, request-id propagation, aggregated health.
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 import httpx
@@ -17,10 +18,12 @@ from starlette.background import BackgroundTask
 from coverwise_common import config
 from coverwise_common.errors import ApiError, error_response, register_error_handlers
 from coverwise_common.logging_setup import add_request_middleware, setup_logging
+from coverwise_common.ratelimit import SlidingWindowLimiter, client_ip, trusted_networks
 from coverwise_common.security import decode_token
 
 setup_logging("api-gateway")
 logger = logging.getLogger("gateway")
+TRUSTED = trusted_networks()  # proxies whose X-Forwarded-For we believe (TRUSTED_PROXIES)
 
 # public path prefix -> service name (see ARCHITECTURE.md §7)
 ROUTES = {
@@ -68,7 +71,75 @@ def body_limit(prefix: str, path: str = "") -> int:
         return UPLOAD_BODY_BYTES
     if prefix == "claims" and path.rstrip("/").endswith("/documents"):
         return CLAIM_DOCUMENT_BODY_BYTES
+    if prefix == "customers" and path.rstrip("/") == "me/kyc":
+        return CLAIM_DOCUMENT_BODY_BYTES  # one KYC document (5 MB) + multipart overhead
     return MAX_BODY_BYTES
+
+
+# --- rate limits ---------------------------------------------------------------------------------
+# name -> (limit, window seconds, key scope). Override with RATE_LIMITS="login=10/60,chat=5/60"; switch off with
+# RATE_LIMIT_ENABLED=false. "ip" rules apply before the token is checked, "user" rules after.
+DEFAULT_RATE_LIMITS = {
+    "default": (300, 60, "ip"),  # every /api call
+    "login": (30, 60, "ip"),
+    "register": (20, 600, "ip"),
+    "chat": (20, 60, "user"),  # AI answers cost tokens on a real provider
+    "upload": (30, 600, "user"),  # policy PDFs, claim documents, KYC documents
+}
+limiter = SlidingWindowLimiter()
+
+
+def rate_limits() -> dict[str, tuple[int, int, str]]:
+    rules = dict(DEFAULT_RATE_LIMITS)
+    for part in (config.env("RATE_LIMITS", "") or "").split(","):
+        name, _, value = part.strip().partition("=")
+        limit, _, window = value.partition("/")
+        if name in rules and limit.isdigit() and window.isdigit() and int(limit) > 0 and int(window) > 0:
+            rules[name] = (int(limit), int(window), rules[name][2])
+    return rules
+
+
+def rate_rules(method: str, full_path: str) -> list[str]:
+    names = ["default"]
+    if method == "POST" and full_path == "auth/login":
+        names.append("login")
+    elif method == "POST" and full_path == "auth/register":
+        names.append("register")
+    elif method == "POST" and full_path == "assistant/chat":
+        names.append("chat")
+    elif method == "POST" and (
+        full_path in ("documents", "customers/me/kyc") or re.fullmatch(r"claims/[^/]+/documents", full_path)
+    ):
+        names.append("upload")
+    return names
+
+
+def enforce_rate_limits(names: list[str], scope: str, key: str) -> None:
+    if (config.env("RATE_LIMIT_ENABLED", "true") or "true").lower() == "false":
+        return
+    rules = rate_limits()
+    for name in names:
+        limit, window, rule_scope = rules[name]
+        if rule_scope != scope:
+            continue
+        decision = limiter.hit(f"{name}:{key}", limit, window)
+        if not decision.allowed:
+            logger.warning("rate_limited", extra={"rule": name, "scope": scope})
+            raise ApiError(
+                429,
+                "Too many requests. Please wait a moment and try again.",
+                "RATE_LIMITED",
+                headers={"Retry-After": str(decision.retry_after)},
+            )
+
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Resource-Policy": "same-site",
+}
 
 
 def is_public(method: str, path: str) -> bool:
@@ -90,6 +161,18 @@ app = FastAPI(
 )
 add_request_middleware(app)
 register_error_handlers(app)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")  # API data is personal: never cache it
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.cors_origins(),
@@ -129,11 +212,16 @@ async def proxy(prefix: str, request: Request, path: str = ""):
     if not service or "internal" in full_path.split("/"):
         raise ApiError(404, "Route not found")
 
+    rules = rate_rules(request.method, full_path)
+    ip = client_ip(request.client.host if request.client else None, request.headers.get("x-forwarded-for"), TRUSTED)
+    enforce_rate_limits(rules, "ip", ip)
+
     if not is_public(request.method, full_path):
         auth = request.headers.get("authorization", "")
         if not auth.lower().startswith("bearer "):
             raise ApiError(401, "Authentication required")
-        decode_token(auth[7:])  # raises 401 on invalid/expired token; services re-verify
+        user = decode_token(auth[7:])  # raises 401 on invalid/expired token; services re-verify
+        enforce_rate_limits(rules, "user", str(user.id))
 
     declared = request.headers.get("content-length", "")
     limit = body_limit(prefix, path)

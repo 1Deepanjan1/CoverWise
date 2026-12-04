@@ -22,8 +22,13 @@ class APITimeoutError(Exception):
 
 
 MODEL_VARS = (
-    "AZURE_OPENAI_REASONING_EFFORT", "AZURE_OPENAI_TOKEN_PARAM", "AZURE_OPENAI_TEMPERATURE",
-    "AI_MAX_COMPLETION_TOKENS", "AI_PRICE_CHAT_INPUT", "AI_PRICE_CHAT_CACHED_INPUT", "AI_PRICE_CHAT_OUTPUT",
+    "AZURE_OPENAI_REASONING_EFFORT",
+    "AZURE_OPENAI_TOKEN_PARAM",
+    "AZURE_OPENAI_TEMPERATURE",
+    "AI_MAX_COMPLETION_TOKENS",
+    "AI_PRICE_CHAT_INPUT",
+    "AI_PRICE_CHAT_CACHED_INPUT",
+    "AI_PRICE_CHAT_OUTPUT",
     "AI_PRICE_EMBEDDING",
 )
 
@@ -134,8 +139,11 @@ def test_cost_estimate_uses_verified_prices():
 
 
 def test_prices_can_be_overridden_when_switching_models(monkeypatch):
-    for name, value in (("AI_PRICE_CHAT_INPUT", "0.75"), ("AI_PRICE_CHAT_CACHED_INPUT", "0.08"),
-                        ("AI_PRICE_CHAT_OUTPUT", "4.50")):
+    for name, value in (
+        ("AI_PRICE_CHAT_INPUT", "0.75"),
+        ("AI_PRICE_CHAT_CACHED_INPUT", "0.08"),
+        ("AI_PRICE_CHAT_OUTPUT", "4.50"),
+    ):
         monkeypatch.setenv(name, value)
     u = Usage(prompt_tokens=1_000_000, completion_tokens=100_000)
     assert round(u.cost_usd(), 4) == round(0.75 + 0.45, 4)
@@ -267,8 +275,11 @@ def test_temperature_and_legacy_token_param_are_opt_in(budget, monkeypatch):
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("AZURE_OPENAI_REASONING_EFFORT", "extreme"), ("AZURE_OPENAI_TOKEN_PARAM", "max_output"),
-     ("AZURE_OPENAI_TEMPERATURE", "3")],
+    [
+        ("AZURE_OPENAI_REASONING_EFFORT", "extreme"),
+        ("AZURE_OPENAI_TOKEN_PARAM", "max_output"),
+        ("AZURE_OPENAI_TEMPERATURE", "3"),
+    ],
 )
 def test_invalid_model_settings_fail_before_any_azure_call(budget, monkeypatch, name, value):
     monkeypatch.setenv(name, value)

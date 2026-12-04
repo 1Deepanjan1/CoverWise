@@ -11,7 +11,7 @@ from .prompts import CONDENSE_MARKER, NO_ANSWER
 from .usage import Usage, estimate_messages, guarded_call, reserved_call
 
 Message = dict[str, str]
-_DOC = re.compile(r'<document index="(\d+)"[^>]*>(.*?)</document>', re.S)
+_DOC = re.compile(r'<document index="(\d+)" title="([^"]*)"[^>]*>(.*?)</document>', re.S)
 _QUESTION = re.compile(r"QUESTION:\s*(.*)\Z", re.S)
 # Sentence boundary, but not after abbreviations common in Indian insurance text ("Rs. 5,000", "No. 4").
 _SENTENCE = re.compile(r"(?<!\b[Rr]s\.)(?<!\bNo\.)(?<!\bDr\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+")
@@ -39,9 +39,11 @@ class FakeChatModel:
         match = _QUESTION.search(user)
         question = set(tokenize(match.group(1) if match else user))
         best: tuple[int, str, str] | None = None
-        for index, body in _DOC.findall(user):
+        for index, title, body in _DOC.findall(user):
+            # The plan name in the question says which document to use, not which sentence answers it.
+            wanted = question - set(tokenize(title))
             for sentence in _SENTENCE.split(" ".join(body.split())):
-                score = len(question & set(tokenize(sentence)))
+                score = len(wanted & set(tokenize(sentence)))
                 if score and (best is None or score > best[0]):
                     best = (score, index, sentence.strip())
         if best is None:

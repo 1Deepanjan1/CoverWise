@@ -9,7 +9,22 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 
+from .pii import mask_pii
+
 _RESERVED = set(vars(logging.makeLogRecord({})).keys()) | {"message", "asctime", "color_message"}
+
+
+# Last line of defence: log calls should never pass personal data, but if one does it is masked here.
+_SECRET_KEYS = {"password", "token", "access_token", "authorization", "secret", "api_key", "cookie"}
+_SAFE_KEYS = {"request_id", "method", "status", "duration_ms", "user_id"}  # ids, not personal data
+
+
+def _clean(key: str, value):
+    if key.lower() in _SECRET_KEYS:
+        return "[REDACTED]"
+    if isinstance(value, str) and key not in _SAFE_KEYS:
+        return mask_pii(value)[0]
+    return value
 
 
 class JsonFormatter(logging.Formatter):
@@ -23,11 +38,11 @@ class JsonFormatter(logging.Formatter):
             "level": record.levelname,
             "service": self.service,
             "logger": record.name,
-            "msg": record.getMessage(),
+            "msg": mask_pii(record.getMessage())[0],
         }
         for key, value in record.__dict__.items():
             if key not in _RESERVED and not key.startswith("_"):
-                payload[key] = value
+                payload[key] = _clean(key, value)
         return json.dumps(payload, default=str)
 
 

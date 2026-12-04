@@ -24,9 +24,14 @@ const TONES = {
   MANUAL_REVIEW: 'warning',
   FLAGGED: 'danger',
   VERIFIED: 'success',
+  // digital KYC
+  NOT_SUBMITTED: 'neutral',
 };
 
 const LABELS = {
+  NOT_SUBMITTED: 'Not started',
+  UNDER_REVIEW: 'Under review',
+  REJECTED: 'Rejected',
   PENDING: 'Checking…',
   CHECKS_PASSED: 'Checks passed',
   MANUAL_REVIEW: 'Manual review',

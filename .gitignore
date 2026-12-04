@@ -8,6 +8,9 @@ frontend/.env
 
 # runtime / local databases
 .staging/
+backups/
+.release
+.deployed_at
 data/
 logs/
 *.log

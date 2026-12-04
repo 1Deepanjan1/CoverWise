@@ -89,3 +89,35 @@ def test_me_requires_valid_token(client):
     assert client.get("/auth/me", headers={"Authorization": "Bearer not-a-token"}).status_code == 401
     forged = jwt.encode({"sub": "1", "role": "admin", "exp": 9999999999}, "wrong-secret", algorithm="HS256")
     assert client.get("/auth/me", headers={"Authorization": f"Bearer {forged}"}).status_code == 401
+
+
+def test_repeated_failures_lock_the_account_for_everyone(client, monkeypatch):
+    from app.routes import failed_logins
+
+    monkeypatch.setenv("LOGIN_MAX_FAILURES", "3")
+    email, password = _email(), "Secret123"
+    r = client.post("/auth/register", json={"email": email, "password": password, "full_name": "Lock Test"})
+    assert r.status_code == 201
+    for _ in range(3):
+        assert client.post("/auth/login", json={"email": email, "password": "WrongPass1"}).status_code == 401
+    locked = client.post("/auth/login", json={"email": email, "password": password})  # even the right password
+    assert locked.status_code == 429 and locked.json()["error"]["code"] == "LOGIN_LOCKED"
+    assert int(locked.headers["retry-after"]) > 0
+    # unknown accounts lock the same way, so lockout doesn't reveal which emails exist
+    for _ in range(3):
+        client.post("/auth/login", json={"email": "ghost@example.test", "password": "WrongPass1"})
+    assert client.post("/auth/login", json={"email": "ghost@example.test", "password": "x1"}).status_code == 429
+    failed_logins.reset()
+    assert client.post("/auth/login", json={"email": email, "password": password}).status_code == 200
+
+
+def test_success_clears_earlier_failures(client, monkeypatch):
+    monkeypatch.setenv("LOGIN_MAX_FAILURES", "3")
+    email, password = _email(), "Secret123"
+    client.post("/auth/register", json={"email": email, "password": password, "full_name": "Clear Test"})
+    for _ in range(2):
+        client.post("/auth/login", json={"email": email, "password": "WrongPass1"})
+    assert client.post("/auth/login", json={"email": email, "password": password}).status_code == 200
+    for _ in range(2):
+        client.post("/auth/login", json={"email": email, "password": "WrongPass1"})
+    assert client.post("/auth/login", json={"email": email, "password": password}).status_code == 200

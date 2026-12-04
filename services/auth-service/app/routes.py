@@ -1,4 +1,6 @@
+import hashlib
 import logging
+import os
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
@@ -7,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from coverwise_common.errors import ApiError
 from coverwise_common.http import call_service, notify
+from coverwise_common.ratelimit import SlidingWindowLimiter
 from coverwise_common.security import CurrentUser, create_access_token, get_current_user, require_admin
 
 from .database import database
@@ -16,6 +19,18 @@ from .schemas import LoginRequest, RegisterRequest, TokenOut, UserOut
 
 logger = logging.getLogger("auth")
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Per-account lockout after repeated wrong passwords (the gateway also limits attempts per IP). It applies to
+# unknown emails too, so the response never reveals whether an account exists. In memory: resets on restart.
+failed_logins = SlidingWindowLimiter()
+
+
+def _lockout_settings() -> tuple[int, int]:
+    return int(os.getenv("LOGIN_MAX_FAILURES", "5")), int(os.getenv("LOGIN_LOCKOUT_SECONDS", "900"))
+
+
+def _login_key(email: str) -> str:
+    return hashlib.sha256(email.encode()).hexdigest()  # don't keep plain emails in memory
 
 
 @router.post("/register", response_model=UserOut, status_code=201)
@@ -50,11 +65,25 @@ def register(body: RegisterRequest, request: Request, db: Session = Depends(data
 
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginRequest, db: Session = Depends(database.session)):
-    user = db.scalar(select(User).where(User.email == body.email.lower()))
+    email = body.email.lower()
+    key = _login_key(email)
+    max_failures, window = _lockout_settings()
+    failures, retry_after = failed_logins.count(key, window)
+    if failures >= max_failures:
+        logger.warning("login_locked")
+        raise ApiError(
+            429,
+            "Too many failed sign-in attempts. Please wait a few minutes and try again.",
+            "LOGIN_LOCKED",
+            headers={"Retry-After": str(retry_after)},
+        )
+    user = db.scalar(select(User).where(User.email == email))
     ok = verify_password(body.password, user.password_hash if user else None)
     if not user or not ok or not user.is_active:
+        failed_logins.record(key)
         logger.info("login_failed")
         raise ApiError(401, "Invalid email or password")
+    failed_logins.clear(key)
     token, expires_in = create_access_token(user.id, user.email, user.role)
     logger.info("login_success", extra={"user_id": user.id})
     return TokenOut(access_token=token, expires_in=expires_in, user=UserOut.model_validate(user))

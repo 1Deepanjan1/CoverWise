@@ -1,0 +1,362 @@
+"""Digital KYC: identity document upload, automatic checks, and manual admin approval.
+
+Access rules:
+- Customers submit and see only their own KYC. A submission needs explicit consent, a profile with name and
+  date of birth, and one PDF/JPG/PNG of at most 5 MB.
+- One open submission at a time. A new one is allowed only after a rejection, up to MAX_SUBMISSIONS in total.
+- Admins list, view, download, re-check, and verify or reject submissions. Automatic checks never decide.
+- OCR text (masked), file hash and admin-only finding details are never returned to customers.
+"""
+
+import hashlib
+import logging
+import secrets
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, Response, UploadFile
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from coverwise_ai.storage import LocalBlobStore
+from coverwise_common import config
+from coverwise_common.errors import ApiError
+from coverwise_common.http import notify
+from coverwise_common.security import CurrentUser, get_current_user, require_admin, require_internal
+from coverwise_common.text import clean_text
+from coverwise_common.uploads import MAX_FILE_BYTES, validate_upload
+
+from . import kyc_checks
+from .database import database
+from .models import Customer, KycSubmission
+
+logger = logging.getLogger("customer.kyc")
+router = APIRouter(prefix="/customers", tags=["kyc"])
+internal = APIRouter(prefix="/internal/customers", tags=["internal"], dependencies=[Depends(require_internal)])
+
+DocType = Literal["PAN", "AADHAAR", "PASSPORT", "DRIVING_LICENCE"]
+MAX_SUBMISSIONS = 5
+OCR_TEXT_LIMIT = 20_000
+OCR_PREVIEW_LIMIT = 4_000
+
+
+def get_store() -> LocalBlobStore:
+    """KYC files are kept apart from everything else (KYC_DOCUMENTS_DIR, a Docker volume in containers)."""
+    return LocalBlobStore(config.env("KYC_DOCUMENTS_DIR", str(config.REPO_ROOT / "data" / "kyc-documents")))
+
+
+class KycOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    doc_type: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    verification_status: str
+    extracted: dict | None
+    findings: list | None
+    checked_at: datetime | None = None
+    review_decision: str | None
+    review_note: str | None
+    reviewed_at: datetime | None = None
+    created_at: datetime
+
+
+class AdminKycOut(KycOut):
+    user_id: int
+    customer_name: str | None = None
+    customer_email: str | None = None
+    profile_date_of_birth: str | None = None
+    sha256: str
+    ocr_engine: str | None
+    ocr_text_preview: str | None = None
+
+
+class KycStatus(BaseModel):
+    status: str  # NOT_SUBMITTED / PENDING / UNDER_REVIEW / VERIFIED / REJECTED
+    can_submit: bool
+    reason: str | None = None
+    submissions: list[KycOut]
+    disclaimer: str = kyc_checks.DISCLAIMER
+
+
+class KycReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["VERIFIED", "REJECTED"]
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("note")
+    @classmethod
+    def sanitize(cls, v):
+        return clean_text(v) or None
+
+
+def _customer_out(sub: KycSubmission) -> KycOut:
+    out = KycOut.model_validate(sub)
+    out.findings = kyc_checks.customer_findings(sub.findings)
+    return out
+
+
+def _admin_out(db: Session, sub: KycSubmission, preview: bool = False) -> AdminKycOut:
+    out = AdminKycOut.model_validate(sub)
+    customer = db.scalar(select(Customer).where(Customer.user_id == sub.user_id))
+    if customer:
+        out.customer_name, out.customer_email = customer.full_name, customer.email
+        out.profile_date_of_birth = customer.date_of_birth.isoformat() if customer.date_of_birth else None
+    if preview and sub.ocr_text_masked:
+        out.ocr_text_preview = sub.ocr_text_masked[:OCR_PREVIEW_LIMIT]
+    return out
+
+
+def _submissions(db: Session, user_id: int) -> list[KycSubmission]:
+    return list(db.scalars(select(KycSubmission).where(KycSubmission.user_id == user_id).order_by(KycSubmission.id)))
+
+
+def _can_submit(subs: list[KycSubmission]) -> tuple[bool, str | None]:
+    if not subs:
+        return True, None
+    latest = subs[-1]
+    if latest.review_decision == "VERIFIED":
+        return False, "Your identity is already verified."
+    if latest.review_decision != "REJECTED":
+        return False, "Your document is being reviewed. You can submit again only if it is not accepted."
+    if len(subs) >= MAX_SUBMISSIONS:
+        return False, "Too many attempts. Please contact CoverWise support."
+    return True, None
+
+
+def kyc_locked(db: Session, user_id: int) -> bool:
+    """Name and date of birth can't change while KYC is open or verified (they are what was checked)."""
+    subs = _submissions(db, user_id)
+    return bool(subs) and subs[-1].review_decision != "REJECTED"
+
+
+def process_submission(submission_id: int) -> None:
+    """Background task: OCR → extract → cross-check. Any failure sends the document to manual review."""
+    from coverwise_common.ocr import get_ocr_engine
+
+    with database.SessionLocal() as db:
+        sub = db.get(KycSubmission, submission_id)
+        if sub is None:
+            return
+        try:
+            data = get_store().get(sub.storage_key)
+            result = get_ocr_engine().extract(data, sub.content_type.split("/")[-1].replace("jpeg", "jpg"))
+            customer = db.scalar(select(Customer).where(Customer.user_id == sub.user_id))
+            profile = kyc_checks.Profile(
+                full_name=customer.full_name if customer else "",
+                date_of_birth=customer.date_of_birth if customer else None,
+            )
+            others = [
+                kyc_checks.OtherSubmission(
+                    same_user=o.user_id == sub.user_id,
+                    sha256=o.sha256,
+                    id_hash=o.id_number_hash,
+                    rejected=o.review_decision == "REJECTED",
+                )
+                for o in db.scalars(select(KycSubmission).where(KycSubmission.id != sub.id))
+            ]
+            status, fields, findings, digest = kyc_checks.check_document(
+                result.text, sub.doc_type, profile, sub.sha256, others, result.notes
+            )
+            sub.verification_status, sub.extracted, sub.findings = status, fields, findings
+            sub.id_number_hash, sub.ocr_engine = digest, result.engine
+            sub.ocr_text_masked = kyc_checks.mask_text(result.text)[:OCR_TEXT_LIMIT]
+        except Exception as exc:  # noqa: BLE001 - never leave a submission stuck in PENDING
+            logger.warning("kyc_check_failed", extra={"submission_id": sub.id, "error": type(exc).__name__})
+            sub.verification_status = kyc_checks.REVIEW
+            sub.findings = [
+                {
+                    "code": "CHECK_FAILED",
+                    "severity": "review",
+                    "message": "Automatic checks could not run; our team will review the document.",
+                }
+            ]
+        sub.checked_at = kyc_checks.now()
+        db.commit()
+        # Only the status and finding codes are logged: no names, numbers or document text.
+        logger.info(
+            "kyc_checked",
+            extra={
+                "submission_id": sub.id,
+                "status": sub.verification_status,
+                "codes": [f["code"] for f in sub.findings or []],
+            },
+        )
+
+
+@router.get("/me/kyc", response_model=KycStatus)
+def my_kyc(user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)):
+    subs = _submissions(db, user.id)
+    latest = subs[-1] if subs else None
+    can, reason = _can_submit(subs)
+    return KycStatus(
+        status=kyc_checks.overall_status(
+            latest.verification_status if latest else None, latest and latest.review_decision
+        ),
+        can_submit=can,
+        reason=reason,
+        submissions=[_customer_out(s) for s in reversed(subs)],
+    )
+
+
+@router.post("/me/kyc", response_model=KycOut, status_code=201)
+def submit_kyc(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    doc_type: DocType = Form(...),
+    consent: bool = Form(False),
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(database.session),
+):
+    if user.is_admin:
+        raise ApiError(403, "KYC is for customer accounts")
+    if not consent:
+        raise ApiError(400, "Please confirm your consent to identity verification", "CONSENT_REQUIRED")
+    customer = db.scalar(select(Customer).where(Customer.user_id == user.id))
+    if not customer or not customer.full_name or not customer.date_of_birth:
+        raise ApiError(409, "Add your full name and date of birth to your profile first", "PROFILE_INCOMPLETE")
+    subs = _submissions(db, user.id)
+    can, reason = _can_submit(subs)
+    if not can:
+        raise ApiError(409, reason, "LIMIT_REACHED" if len(subs) >= MAX_SUBMISSIONS else "INVALID_STATE")
+
+    validated = validate_upload(file.file.read(MAX_FILE_BYTES + 1), file.filename)
+    digest = hashlib.sha256(validated.data).hexdigest()
+    key = get_store().put(f"kyc/{user.id}/{secrets.token_hex(16)}.{validated.kind}", validated.data)
+    sub = KycSubmission(
+        user_id=user.id,
+        doc_type=doc_type,
+        filename=validated.filename,
+        content_type=validated.content_type,
+        size_bytes=len(validated.data),
+        sha256=digest,
+        storage_key=key,
+        consent_at=kyc_checks.now(),
+        verification_status=kyc_checks.PENDING,
+    )
+    db.add(sub)
+    db.commit()
+    db.refresh(sub)
+    background.add_task(process_submission, sub.id)
+    logger.info("kyc_submitted", extra={"submission_id": sub.id, "doc_type": doc_type})
+    return _customer_out(sub)
+
+
+def _submission_for(db: Session, submission_id: int, user: CurrentUser) -> KycSubmission:
+    sub = db.get(KycSubmission, submission_id)
+    if not sub or (sub.user_id != user.id and not user.is_admin):
+        raise ApiError(404, "KYC submission not found")
+    return sub
+
+
+@router.get("/kyc/{submission_id}/file")
+def download_kyc_file(
+    submission_id: int, user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)
+):
+    sub = _submission_for(db, submission_id, user)
+    return Response(
+        content=get_store().get(sub.storage_key),
+        media_type=sub.content_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{sub.filename}"',  # never rendered inline
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.get("/kyc", response_model=list[AdminKycOut])
+def list_kyc(
+    status: Literal["PENDING", "CHECKS_PASSED", "MANUAL_REVIEW", "FLAGGED", "OPEN", "VERIFIED", "REJECTED"]
+    | None = Query(None),
+    _: CurrentUser = Depends(require_admin),
+    db: Session = Depends(database.session),
+):
+    query = select(KycSubmission).order_by(KycSubmission.id.desc())
+    if status in ("VERIFIED", "REJECTED"):
+        query = query.where(KycSubmission.review_decision == status)
+    elif status == "OPEN":
+        query = query.where(KycSubmission.review_decision.is_(None))
+    elif status:
+        query = query.where(KycSubmission.verification_status == status, KycSubmission.review_decision.is_(None))
+    return [_admin_out(db, s) for s in db.scalars(query.limit(200))]
+
+
+@router.get("/kyc/{submission_id}", response_model=AdminKycOut)
+def get_kyc(submission_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(database.session)):
+    return _admin_out(db, _submission_for(db, submission_id, admin), preview=True)
+
+
+@router.post("/kyc/{submission_id}/review", response_model=AdminKycOut)
+def review_kyc(
+    submission_id: int,
+    body: KycReview,
+    request: Request,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(database.session),
+):
+    sub = _submission_for(db, submission_id, admin)
+    if sub.review_decision:
+        raise ApiError(409, f"This submission was already {sub.review_decision.lower()}", "INVALID_STATE")
+    if sub.verification_status == kyc_checks.PENDING:
+        raise ApiError(409, "Wait for the automatic checks to finish", "INVALID_STATE")
+    if body.decision == "REJECTED" and not body.note:
+        raise ApiError(400, "A note for the customer is required when rejecting KYC")
+    sub.review_decision, sub.review_note = body.decision, body.note
+    sub.reviewed_by, sub.reviewed_at = admin.id, kyc_checks.now()
+    db.commit()
+    db.refresh(sub)
+    if body.decision == "VERIFIED":
+        notify(
+            sub.user_id,
+            "KYC_VERIFIED",
+            "Identity verified",
+            "Your KYC is complete.",
+            f"KYC-{sub.id}",
+            request.state.request_id,
+        )
+    else:
+        notify(
+            sub.user_id,
+            "KYC_REJECTED",
+            "KYC not accepted",
+            f"Your document was not accepted: {body.note}",
+            f"KYC-{sub.id}",
+            request.state.request_id,
+        )
+    logger.info("kyc_reviewed", extra={"submission_id": sub.id, "decision": body.decision, "admin_id": admin.id})
+    return _admin_out(db, sub, preview=True)
+
+
+@router.post("/kyc/{submission_id}/recheck", response_model=AdminKycOut)
+def recheck_kyc(
+    submission_id: int,
+    background: BackgroundTasks,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(database.session),
+):
+    sub = _submission_for(db, submission_id, admin)
+    if sub.review_decision:
+        raise ApiError(409, "Decided submissions can't be re-checked", "INVALID_STATE")
+    sub.verification_status = kyc_checks.PENDING
+    db.commit()
+    db.refresh(sub)
+    background.add_task(process_submission, sub.id)
+    return _admin_out(db, sub)
+
+
+@internal.get("/{user_id}/kyc")
+def internal_kyc_status(user_id: int, db: Session = Depends(database.session)):
+    """For other services (e.g. future high-value purchase or claim rules): status only, no document data."""
+    subs = _submissions(db, user_id)
+    latest = subs[-1] if subs else None
+    return {
+        "user_id": user_id,
+        "status": kyc_checks.overall_status(
+            latest.verification_status if latest else None, latest and latest.review_decision
+        ),
+    }

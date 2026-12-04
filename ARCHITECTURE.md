@@ -403,3 +403,78 @@ Every finding has a code, a severity and a plain-language reason. The claim-leve
 - `docker-compose.yml` runs only the core platform, so the gateway gets `GATEWAY_AI_ROUTES=false`. `/api/documents` and `/api/assistant` then return 404, and `document`/`rag` are left out of `/health/services`.
 - The frontend image is built with `VITE_ENABLE_AI_FEATURES=false` (Dockerfile default). This hides Ask CoverWise and the Knowledge base tab and skips their requests.
 - Both switches default to on for native local development.
+
+## 17. Digital KYC (customer-service)
+
+The **customer-service** owns KYC because it owns the profile it is checked against. No new service is added.
+
+| Part | Where | Notes |
+|---|---|---|
+| API | `app/kyc_routes.py` | Customer: `GET/POST /customers/me/kyc` (multipart `file`, `doc_type`, `consent`), `GET /customers/kyc/{id}/file`. Admin: `GET /customers/kyc?status=`, `GET /customers/kyc/{id}`, `POST …/review`, `POST …/recheck`. Internal: `GET /internal/customers/{user_id}/kyc` |
+| Data | table `kyc_submissions` (new, additive) | Masked extracted fields, findings, masked OCR text, HMAC hash of the ID number (`KYC_HASH_KEY`). The raw ID number is never stored |
+| Files | `KYC_DOCUMENTS_DIR`, Docker volume `kycdocs` | Same validation as claim documents (shared `coverwise_common.uploads`) |
+| OCR | shared `coverwise_common.ocr` | PDF text layer, then Tesseract; `none` → manual review |
+| Checks | `app/kyc_checks.py` (pure functions) | ID format per type (PAN, Aadhaar with Verhoeff checksum, passport, driving licence); PAN must be an individual's; name similarity and DOB against the profile; age ≥ 18; expiry; same file or same ID number used by another account; same document as a rejected submission |
+
+**Statuses:**
+- Automatic: `PENDING` → `CHECKS_PASSED` / `MANUAL_REVIEW` / `FLAGGED`.
+- Admin decision: `VERIFIED` / `REJECTED` (a note is required to reject).
+- Customer view: `NOT_SUBMITTED`, `PENDING`, `UNDER_REVIEW`, `VERIFIED`, `REJECTED`.
+
+**Rules:**
+- Consent is required.
+- Admins can't submit KYC.
+- At most 5 submissions per customer.
+- Name and date of birth are locked (409 `KYC_LOCKED`) while KYC is pending, under review or verified.
+- Findings carry a customer-safe `message` and an admin-only `admin_message`. "ID in use by another account" is shown to the customer only as a generic message.
+- Automatic checks never verify or reject anyone.
+
+## 18. Security guardrails
+
+| Control | Where | Behaviour |
+|---|---|---|
+| Prompt-injection detection | `coverwise_ai.guardrails` | Text is normalised first (NFKC, zero-width removal, l33t, spaced letters, embedded base64). Patterns cover instruction overrides, role-play jailbreaks, prompt extraction, chat-template tokens and disabling of safety |
+| Data-exfiltration requests | same | "All customers' phone numbers", "dump every record" → refused (`data_request`) |
+| Indirect injection | rag-service | Chunks are flagged at index time, and re-scanned at question time before they reach the model |
+| Prompt-leak output check | `check_model_output` | Answers containing our system-prompt lines are replaced by a refusal |
+| PII masking | `coverwise_common.pii` | Aadhaar, PAN, passport, driving licence, voter ID, card (Luhn), account, DOB, email, UPI, phone. Applied to questions, answers, caches, KYC OCR text and **all JSON logs** (secret-named log fields → `[REDACTED]`) |
+| Rate limits | gateway (`coverwise_common.ratelimit`) | In-memory sliding window, returning 429 `RATE_LIMITED` with `Retry-After`. Defaults: all `/api` 300/60 s per IP; login 30/60 s per IP; register 20/600 s per IP; chat 20/60 s per user; uploads 30/600 s per user. Configured with `RATE_LIMITS`, switched off with `RATE_LIMIT_ENABLED=false`. `X-Forwarded-For` is trusted only from `TRUSTED_PROXIES` |
+| Login lockout | auth-service | 5 failures in 15 min per email (unknown emails too) → 429 `LOGIN_LOCKED`; cleared by a successful login. In memory |
+| Security headers | gateway (and Nginx) | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`; `Cache-Control: no-store` on `/api` |
+| Authorization | unchanged | JWT at the gateway and again in every service; ownership checks; admin-only routes; `/internal` not routed |
+
+## 19. Grounded answers and RAG improvements
+
+The answer pipeline is now: input guard → scope check → retrieval → indirect-injection filter → model → prompt-leak check → citation validation → **grounding** → PII masking.
+
+- **Scope refusals** (`guardrails.classify_scope`, before retrieval, no model call). Each gets a fixed pointer text (`prompts.SCOPE_TEXTS`):
+  - `account_specific`: claim status, policy number, premium due;
+  - `claim_decision`: "will my claim be approved?";
+  - `advice`: buy or invest, legal or tax advice.
+
+  Coverage questions phrased with conditions ("will my claim be paid if…") are still answered.
+- **Grounding** (`coverwise_ai.grounding`). Each sentence must:
+  1. carry a citation, or directly precede one; pointer sentences like "check the full policy wording" are exempt;
+  2. use only numbers that appear in the cited chunks (₹, commas and lakh/crore are normalised);
+  3. reach `RAG_MIN_SUPPORT` (0.5) content-word overlap with those chunks.
+
+  Failing sentences are dropped. With nothing left, the assistant refuses (`ungrounded`). Responses include `grounding: {supported_sentences, dropped_sentences, score}`. Switch: `RAG_GROUNDING`.
+- **Retrieval:**
+  - absolute threshold (`RAG_MIN_SIMILARITY`) plus a relative cutoff (`RAG_RELATIVE_CUTOFF`, 0.5 × best similarity);
+  - at most `RAG_MAX_PER_DOCUMENT` (3) chunks per document;
+  - duplicate chunk text removed;
+  - **plan-name filter**: a question naming a plan ("…in Meridian Family Floater") searches only that plan's document plus general guides. Many plans share near-identical clauses.
+- **Evaluation:**
+  - `run_retrieval_eval.py`: hit@1 0.91 → 0.985, MRR 0.948 → 0.988, recall@6 1.0.
+  - New `run_answer_eval.py`: answer rate, fact accuracy, citation accuracy, grounding score, and 10 refusal cases.
+
+## 20. Redeployment
+
+`scripts/deploy/` rebuilds the single-VM deployment after a training-environment reset (see its README):
+- create the VM: optional, print-only unless `-Execute`;
+- push a committed release over SSH;
+- bootstrap Docker, Nginx (with `client_max_body_size 6m`) and UFW, with optional Let's Encrypt;
+- generate `.env` with random secrets;
+- deploy with automatic rollback, plus backup and restore.
+
+The production overlay `docker-compose.prod.yml` publishes only the gateway and frontend, on 127.0.0.1.

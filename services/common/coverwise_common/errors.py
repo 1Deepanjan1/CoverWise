@@ -18,23 +18,28 @@ DEFAULT_CODES = {
     405: "METHOD_NOT_ALLOWED",
     409: "CONFLICT",
     422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
     502: "UPSTREAM_ERROR",
     503: "SERVICE_UNAVAILABLE",
 }
 
 
 class ApiError(HTTPException):
-    def __init__(self, status_code: int, message: str, code: str | None = None):
-        super().__init__(status_code=status_code, detail=message)
+    def __init__(self, status_code: int, message: str, code: str | None = None, headers: dict | None = None):
+        super().__init__(status_code=status_code, detail=message, headers=headers)
         self.code = code or DEFAULT_CODES.get(status_code, "ERROR")
 
 
-def error_response(request: Request, status: int, code: str, message: str, details=None) -> JSONResponse:
+def error_response(
+    request: Request, status: int, code: str, message: str, details=None, headers: dict | None = None
+) -> JSONResponse:
     err = {"code": code, "message": message, "request_id": getattr(request.state, "request_id", None)}
     if details:
         err["details"] = details
-    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
-    return JSONResponse(status_code=status, content={"error": err}, headers=headers)
+    headers = dict(headers or {})
+    if status == 401:
+        headers.setdefault("WWW-Authenticate", "Bearer")
+    return JSONResponse(status_code=status, content={"error": err}, headers=headers or None)
 
 
 def register_error_handlers(app: FastAPI) -> None:
@@ -42,7 +47,7 @@ def register_error_handlers(app: FastAPI) -> None:
     async def http_error(request: Request, exc: StarletteHTTPException):
         code = getattr(exc, "code", None) or DEFAULT_CODES.get(exc.status_code, "ERROR")
         message = exc.detail if isinstance(exc.detail, str) else "Request failed"
-        return error_response(request, exc.status_code, code, message)
+        return error_response(request, exc.status_code, code, message, headers=getattr(exc, "headers", None))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
