@@ -3,6 +3,7 @@
 # scripts/test.ps1 on Windows, plus the contract tests that need no running stack.
 #
 #   python -m pip install -r requirements-dev.txt     # once
+#   sudo apt-get install tesseract-ocr tesseract-ocr-eng   # once: the claims and customer images include it
 #   bash scripts/ci/unit-tests.sh                     # SKIP_FRONTEND=1 to leave out ESLint/Vitest/vite build
 #
 # Every suite runs even if an earlier one fails; the exit code is non-zero if any failed.
@@ -11,6 +12,14 @@ cd "$(dirname "$0")/../.."
 ROOT="$PWD"
 PY="${PYTHON:-python}"
 export PYTHONPATH="$ROOT/services/common"
+
+# The claims and KYC tests read real documents with Tesseract, as the claims and customer images do. Without it
+# every document goes to manual review and those tests fail with confusing assertions, so stop early and say why.
+if ! command -v tesseract >/dev/null 2>&1 && [[ -z "${TESSERACT_CMD:-}" ]] \
+  && [[ ! -f "/c/Program Files/Tesseract-OCR/tesseract.exe" ]]; then
+  echo "::error::Tesseract OCR is not installed (apt-get install tesseract-ocr tesseract-ocr-eng)" >&2
+  exit 1
+fi
 
 SERVICE_DIRS=(services/auth-service services/customer-service services/catalog-service services/quote-service
   services/policy-service services/payment-service services/claims-service services/notification-service

@@ -129,3 +129,16 @@ def test_live_tests_never_touch_the_production_project():
     assert '[[ "$PROJECT" != "coverwise"' in live
     assert "--pull never" in live and "--no-build" in live
     assert "docker-compose.prod.yml" not in live
+
+
+def test_unit_job_installs_tesseract_like_the_images():
+    # claims and KYC unit tests read documents with Tesseract (first CI run failed without it)
+    steps = JOBS["test"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    ocr = next(i for i, n in enumerate(names) if n.startswith("Tesseract OCR"))
+    tests = next(i for i, s in enumerate(steps) if "unit-tests.sh" in s.get("run", ""))
+    assert ocr < tests
+    assert "tesseract-ocr tesseract-ocr-eng" in steps[ocr]["run"]
+    for service in ("claims-service", "customer-service"):
+        dockerfile = (ROOT / f"services/{service}/Dockerfile").read_text(encoding="utf-8")
+        assert "tesseract-ocr tesseract-ocr-eng" in dockerfile, service

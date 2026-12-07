@@ -63,6 +63,12 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
 
+      - name: Tesseract OCR (the claims and customer images include it; their tests need it)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          tesseract --version | head -n1
+
       - name: Ruff, pytest (11 services + common), offline contract tests, ESLint, Vitest, vite build
         run: bash scripts/ci/unit-tests.sh
 

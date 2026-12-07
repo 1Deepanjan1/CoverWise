@@ -251,7 +251,7 @@ Done:
 To do:
 - [ ] **User:** add the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets and the `CI_PUBLISH=false` variable in GitHub.
 - [ ] **With approval:**
-  1. push to `main`, which triggers the verification run (nothing is published);
+  1. push to `main`, which triggers the verification run (nothing is published). Done on 2026-12-07: run 47818384244 failed in the unit job, because the runner had no Tesseract. Fixed locally: the unit job now installs `tesseract-ocr`;
   2. review the run;
   3. set `CI_PUBLISH=true` and start a new run to publish;
   4. deploy a CI-built tag on the VM by hand (`deploy.sh`).
