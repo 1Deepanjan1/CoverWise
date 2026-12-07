@@ -1,0 +1,150 @@
+# CoverWise CI/CD: test -> build all 13 images -> scan -> live Docker Compose test -> publish to Docker Hub.
+#
+# Runs on every push to main (not for documentation-only changes) and manually (Actions tab -> CI/CD -> Run
+# workflow). Images go to ONE private Docker Hub repository with commit tags (<repo>:<service>-<commit>), using the
+# existing scripts: scripts/ci/*.sh and scripts/deploy/publish-images.sh. Nothing is deployed anywhere.
+#
+# Publishing happens only when ALL of these hold: every earlier step passed (unit tests, build, image scan, live
+# tests), the run is on main, and the repository variable CI_PUBLISH is exactly "true". publish-images.sh then
+# checks again that the Docker Hub repository is not public and that none of the 13 tags exists yet (published
+# tags are never overwritten; an inconclusive registry answer stops the publish) and re-scans before pushing.
+#
+# Repository settings (Settings -> Secrets and variables -> Actions):
+#   secrets   DOCKERHUB_USERNAME, DOCKERHUB_TOKEN (Docker Hub access token, Read & Write, this repository only)
+#   variables DOCKERHUB_REPO (default 1deepanjan1/coverwise), CI_PUBLISH ("true" to publish; anything else = no)
+# This GitHub repository is public: logs are public, so generated secrets are masked and no artifacts are kept.
+# Secrets are never available to pull requests from forks, and this workflow has no pull-request trigger at all.
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: false   # never stop a run half-way through a publish; later runs wait
+
+env:
+  DOCKERHUB_REPO: ${{ vars.DOCKERHUB_REPO || '1deepanjan1/coverwise' }}
+
+jobs:
+  test:
+    name: Lint and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python 3.12 (same as the images)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Node 20 (same as the frontend image)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Ruff, pytest (11 services + common), offline contract tests, ESLint, Vitest, vite build
+        run: bash scripts/ci/unit-tests.sh
+
+  images:
+    name: Build, scan, live test, publish
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && vars.CI_PUBLISH == 'true' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Python 3.12 (scanner and live tests)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Image tag = commit
+        run: echo "IMAGE_TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Free disk space for 13 images
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Throwaway .env (random secrets, fake AI provider, never uploaded)
+        run: |
+          bash scripts/deploy/generate-env.sh --domain localhost --with-ai
+          grep -qx 'AI_PROVIDER=fake' .env
+          while IFS='=' read -r key value; do
+            if [[ "$key" =~ (PASSWORD|SECRET|TOKEN|KEY)$ && -n "$value" ]]; then
+              echo "::add-mask::$value"
+            fi
+          done < .env
+
+      - name: Docker Hub login (main only)
+        if: env.ON_MAIN == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
+            echo "::error::Add the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN repository secrets"
+            exit 1
+          fi
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Registry preflight (repository private, tags not yet published; read-only)
+        if: env.ON_MAIN == 'true'
+        run: bash scripts/deploy/publish-images.sh --preflight --confirm-private --tag "$IMAGE_TAG" --repo "$DOCKERHUB_REPO"
+
+      - name: Build all 13 images and scan layers, config and history (nothing is pushed)
+        run: bash scripts/deploy/publish-images.sh --dry-run --tag "$IMAGE_TAG" --repo "$DOCKERHUB_REPO"
+
+      - name: Live Docker Compose tests (storage ownership, DB readiness, live suites, restarts)
+        run: bash scripts/ci/live-tests.sh
+
+      - name: Publish to Docker Hub (re-checks visibility and tags, re-scans, then pushes)
+        if: env.PUBLISH == 'true'
+        run: bash scripts/deploy/publish-images.sh --no-build --confirm-private --tag "$IMAGE_TAG" --repo "$DOCKERHUB_REPO"
+
+      - name: Publishing skipped
+        if: env.PUBLISH != 'true'
+        run: |
+          {
+            echo "### Images built, scanned and tested, NOT published"
+            echo
+            echo "Tag suffix \`-$IMAGE_TAG\`. Publishing needs a run on main with the repository variable CI_PUBLISH=true."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Docker Hub logout and remove the throwaway .env
+        if: always()
+        run: |
+          docker logout || true
+          rm -f .env

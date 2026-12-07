@@ -47,11 +47,40 @@ services:
       - ./scripts/db/init-db.sh:/docker-entrypoint-initdb.d/10-init-db.sh:ro
     ports:
       - "5433:5432"   # host 5432 is used by a local PostgreSQL install
+    # Ready = the FINAL server accepts TCP connections and init-db.sh has created the last service database.
+    # (`pg_isready` on the socket also answers during first-start initialisation, when the temporary server is
+    # up but the roles and databases do not exist yet and the server is about to restart.)
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U postgres -d postgres && PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U postgres -d coverwise_notification -tAc 'SELECT 1' | grep -qx 1"]
       interval: 5s
-      timeout: 3s
-      retries: 10
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  # One-shot, before the services that write files: makes the document volumes belong to the service user (uid/gid
+  # 10001, mode 0700). New volumes already get this from the images; this repairs volumes created before that fix,
+  # or restored from a backup, which would otherwise be owned by root and refuse uploads ("Permission denied").
+  storage-init:
+    image: postgres:16-alpine   # already pulled for the database: nothing extra to build or publish
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command: &fix-storage
+      - |
+        set -eu
+        for d in /volumes/*; do
+          find "$$d" \( ! -user 10001 -o ! -group 10001 \) -exec chown -h 10001:10001 {} +
+          chmod 0700 "$$d"
+          echo "storage ok: $$d"
+        done
+    volumes:
+      - kycdocs:/volumes/kyc-documents
+      - claimdocs:/volumes/claim-documents
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
 
   auth-service:
     <<: *service
@@ -70,6 +99,9 @@ services:
       KYC_DOCUMENTS_DIR: /data/kyc-documents
     volumes:
       - kycdocs:/data/kyc-documents
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage-init: { condition: service_completed_successfully }
     ports: ["8002:8002"]
 
   catalog-service:
@@ -113,6 +145,9 @@ services:
       CLAIM_DOCUMENTS_DIR: /data/claim-documents
     volumes:
       - claimdocs:/data/claim-documents   # uploaded claim documents persist across rebuilds
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage-init: { condition: service_completed_successfully }
     ports: ["8007:8007"]
 
   notification-service:
@@ -166,11 +201,29 @@ services:
       - knowledgedb:/var/lib/postgresql/data   # embeddings, chunks, conversations, document metadata
       - ./scripts/db/init-knowledge-db.sh:/docker-entrypoint-initdb.d/10-init-knowledge-db.sh:ro
     mem_limit: 512m
+    # Ready = final server on TCP and init-knowledge-db.sh finished (its last step creates the vector extension).
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U postgres -d postgres && PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U postgres -d coverwise_knowledge -tAc \"SELECT 1 FROM pg_extension WHERE extname = 'vector'\" | grep -qx 1"]
       interval: 5s
-      timeout: 3s
-      retries: 10
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  ai-storage-init:   # profile "ai": same repair as storage-init, for the AI volumes
+    profiles: ["ai"]
+    image: postgres:16-alpine
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command: *fix-storage
+    volumes:
+      - knowledgeblobs:/volumes/blobs
+      - aiusage:/volumes/ai-usage
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
 
   document-service:
     <<: *service
@@ -187,6 +240,7 @@ services:
     mem_limit: 768m
     depends_on:
       knowledge-db: { condition: service_healthy }
+      ai-storage-init: { condition: service_completed_successfully }
     ports: ["8009:8009"]
 
   rag-service:
@@ -202,6 +256,7 @@ services:
     mem_limit: 512m
     depends_on:
       knowledge-db: { condition: service_healthy }
+      ai-storage-init: { condition: service_completed_successfully }
     ports: ["8010:8010"]
 
   knowledge-seed:   # one-shot: uploads data-seed/knowledge through the gateway; skips documents already there

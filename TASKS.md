@@ -226,3 +226,32 @@ AI feature development (Steps 2–5) is paused for the trainer's Docker exercise
   - 2 reviewed dependency findings pinned as "known".
 
   18 new regression tests (HARNESS §11).
+
+## CI/CD with GitHub Actions + deployment fixes (2026-12-07, local only)
+Approved plan, with adjustments:
+- the GitHub repository is public; the Docker Hub repository `1deepanjan1/coverwise` is private;
+- fix the PostgreSQL readiness and volume ownership problems from today's Azure deployment;
+- `CI_PUBLISH=false` for the first run;
+- no push without approval.
+
+Done:
+- [x] `.github/workflows/ci-cd.yml`: unit job → images job (throwaway `.env`, preflight, build and scan of 13 images, live Compose tests, publish gated on `main` + `CI_PUBLISH == 'true'`).
+- [x] `scripts/ci/unit-tests.sh`, `scripts/ci/live-tests.sh`, `scripts/ci/storage_check.py`, `scripts/ci/docker-compose.ci.yml`.
+- [x] `publish-images.sh`: `--preflight`; `--no-build` (still scans); write-once tags (an existing or unverifiable tag means nothing is pushed); digests in the job summary.
+- [x] PostgreSQL readiness: both databases' healthchecks require TCP plus init complete; services wait for their database (`DB_STARTUP_TIMEOUT`, default 90 s).
+- [x] Volume ownership:
+  - uid/gid 10001 in every image;
+  - `/data/blobs` and `/data/ai-usage` created for the document and rag services;
+  - `storage-init` + `ai-storage-init` repair existing volumes;
+  - `restore.sh` sets `10001:10001` + `0700`;
+  - the scanner covers the new mount points.
+- [x] Tests (HARNESS §12): workflow contract, publish-script functional tests, DB-readiness unit tests, compose/storage contract tests.
+- [x] Docs: deploy README, ARCHITECTURE §20.3, AGENT §20, HARNESS §12.
+
+To do:
+- [ ] **User:** add the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets and the `CI_PUBLISH=false` variable in GitHub.
+- [ ] **With approval:**
+  1. push to `main`, which triggers the verification run (nothing is published);
+  2. review the run;
+  3. set `CI_PUBLISH=true` and start a new run to publish;
+  4. deploy a CI-built tag on the VM by hand (`deploy.sh`).

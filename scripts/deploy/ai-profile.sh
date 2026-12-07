@@ -35,8 +35,8 @@ case "${1:-status}" in
         export SKIP_BACKUP=1
       fi
       say "Stopping the AI services (their volumes are kept)"
-      C stop knowledge-seed rag-service document-service knowledge-db || true
-      C rm -f knowledge-seed rag-service document-service knowledge-db || true
+      C stop knowledge-seed rag-service document-service ai-storage-init knowledge-db || true
+      C rm -f knowledge-seed rag-service document-service ai-storage-init knowledge-db || true
     fi
     set_var COMPOSE_PROFILES ""
     set_var COVERWISE_AI false ;;

@@ -195,3 +195,18 @@ Also fixed while testing: `smoke()` in `lib.sh` used `curl -f … | grep -q` und
 
   Both are now listed as "known" findings, each pinned to that file and that pattern. A `.env` value in those files, another pattern in them, the same pattern in any other package, or the same text in application code is still reported. Use `SCAN_VERBOSE=1` to list them. `node_modules` had no findings.
 - **Tests.** `tests/contract/test_image_scan.py` now has 37 tests (18 new). The 11 that target the fixed behaviour fail against the scanner from `5409e1a`.
+
+## 12. CI/CD pipeline and deployment fixes harness (2026-12-07)
+| Check | How |
+|---|---|
+| Workflow rules | `tests/contract/test_ci_workflow.py` checks: push-to-main and manual triggers only; a read-only token; GitHub's own actions pinned to commit SHAs; checkout keeps no token; the images job needs the unit tests; the order build → live tests → publish; publish only on main with `CI_PUBLISH == 'true'`, and only through `publish-images.sh --no-build`; secrets only in the login step; logout always runs; fake AI provider; generated secrets masked; no artifacts, no deploy |
+| Publish safety | `tests/contract/test_publish_images.py` runs the real `publish-images.sh` with a fake `docker`/`curl`. Preflight only queries the registry. `--no-build` scans all 13 images before pushing. Each of these stops the publish with nothing pushed: existing tags (all or some), access denied, network errors, public, unknown or unconfirmed visibility, a missing image. A dry run never contacts the registry |
+| DB readiness | `services/common/tests/test_db_ready.py`: waits, gives up without leaking the URL, SQLite is always ready. `test_compose.py` checks both healthchecks: TCP plus the init script's last step, `$$POSTGRES_PASSWORD`, a start period |
+| Storage ownership | `test_compose.py`:<br>- `storage-init`/`ai-storage-init` repair every document volume before its service starts;<br>- the init jobs are minimal: official image, no network, read-only, 3 capabilities, no env;<br>- every Dockerfile uses uid/gid 10001 and creates its data directories with mode `0700`;<br>- `restore.sh` sets the same owner and mode.<br>Scanner: the `/data/blobs` and `/data/ai-usage` mount points are allowed; files inside them fail |
+| Live Compose run | `scripts/ci/live-tests.sh` on the GitHub runner: root-owned volumes repaired, writes as uid 10001, zero restarts and zero database waits, live suites, restart recovery. Runs on GitHub only, because this host has no Docker engine |
+
+**Causes fixed (first Azure deployment, 2026-12-07):**
+- **PostgreSQL readiness.** `pg_isready -U postgres` uses the local socket. The socket also answers while the entrypoint's temporary init server runs (`listen_addresses=''`), before the roles and databases exist and with a restart still pending. So services passed `service_healthy` too early. Now:
+  - the healthchecks require TCP on 127.0.0.1 plus the init script's last result;
+  - services retry their first connection for up to 90 s.
+- **Volume ownership.** The document-service and rag-service images had no `/data/blobs` or `/data/ai-usage` directories. Docker therefore created those volumes owned by root, and uploads failed. The images also gave appuser uid 10001 but an arbitrary system gid. An image change does not fix volumes that already exist, hence the `storage-init` jobs.

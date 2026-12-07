@@ -283,3 +283,13 @@ def test_cli_verbose_lists_known_findings(tmp_path, capsys):
     assert "1 known dependency findings" in capsys.readouterr().out
     assert scan_image.main([archive, "--name", "img", "--verbose"]) == 0
     assert "known " in capsys.readouterr().out
+
+
+def test_ai_data_mount_points_allowed_but_files_inside_fail(tmp_path):
+    # document-service / rag-service now create /data/blobs and /data/ai-usage for their volumes
+    report = scan(make_image(tmp_path, [{"data/": b"", "data/blobs/": b"", "data/ai-usage/": b""}]))
+    assert report.failures == [] and report.warnings == []
+    report = scan(make_image(tmp_path, [{"data/blobs/": b""}, {"data/blobs/policies/p1/v1.pdf": b"%PDF"}]))
+    assert any("/data/blobs/policies/p1/v1.pdf" in f for f in report.failures)
+    report = scan(make_image(tmp_path, [{"data/ai-usage/ai-usage.db": b"x"}]))
+    assert report.failures

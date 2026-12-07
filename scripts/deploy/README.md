@@ -77,6 +77,30 @@ Then on the VM:
 1. `publish-images.sh --confirm-private` (logged in with Read & Write);
 2. `IMAGE_TAG=<new commit> bash scripts/deploy/deploy.sh` (logged in with Read-only).
 
+## CI/CD with GitHub Actions (build, scan, test, publish; never deploys)
+`.github/workflows/ci-cd.yml` runs on every push to `main` (documentation-only changes are skipped) and manually from the Actions tab. It reuses the scripts above; nothing in it touches the VM or Azure.
+
+| Job | What it runs |
+|---|---|
+| Lint and unit tests | `scripts/ci/unit-tests.sh`: Ruff, pytest for `services/common`, the 10 services and the gateway, the offline contract tests, ESLint, Vitest, `vite build` |
+| Build, scan, live test, publish | Throwaway `.env` (`generate-env.sh --with-ai`, fake AI provider, values masked in the public log) → Docker Hub login and read-only **preflight** (main only) → `publish-images.sh --dry-run` (13 images, layer/config/history scan) → `scripts/ci/live-tests.sh` → **publish** only if `CI_PUBLISH=true` → logout, `.env` removed |
+
+**Publishing happens only when** every step before it passed, the run is on `main` and the repository variable `CI_PUBLISH` is exactly `true`. `publish-images.sh --no-build --confirm-private` then re-scans and checks again:
+- the repository must not be public (an unauthenticated HTTP 200 stops it);
+- **no tag may already exist.** Each of the 13 tags is looked up with the login, and only an explicit "no such manifest" counts as absent. An existing tag, or any inconclusive answer (no login, no access, missing repository, network error, timeout), stops the publish with nothing pushed. A push can therefore neither overwrite an image nor create a repository with default (possibly public) visibility.
+
+**Live Docker Compose tests** (`scripts/ci/live-tests.sh`; project `coverwise-ci`; local images only, `--pull never`):
+1. The four document volumes are pre-created owned by root, with a stray root-owned file. `storage-init` / `ai-storage-init` must repair them, and each service writes, reads and deletes a file in its volume as uid 10001 (owner `10001:10001`, mode `0700`).
+2. No container restarted and no service logged a database wait: the PostgreSQL healthchecks held the services back until first-start initialisation had finished.
+3. The live pytest suites pass: contract, authorisation, and the end-to-end journey with KYC, claim documents and the assistant.
+4. Both databases and the document services restart cleanly, and the files are still there.
+
+**One-time setup (you, in GitHub → Settings → Secrets and variables → Actions):**
+- Secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token, Read & Write, used only by the login step).
+- Variables: `DOCKERHUB_REPO=1deepanjan1/coverwise` (optional; that is the default) and `CI_PUBLISH=false` for the first verification run. Set `CI_PUBLISH=true` once that run is green.
+
+Deploy a CI-built image on the VM yourself, as before: `IMAGE_SOURCE=hub IMAGE_TAG=<commit> bash scripts/deploy/deploy.sh`. The tag is the first 7 characters of the commit.
+
 ## Rollback
 | Mode | Command | Goes back to |
 |---|---|---|
@@ -103,6 +127,10 @@ Without a DNS name, use the IP as `-Domain` and omit `-Email`; the site is then 
 ## Notes
 - AI uses the offline `fake` provider unless Azure OpenAI is deliberately configured later (paid, separate approval).
 - Rate limits are in memory per gateway process and reset on restart. Nginx adds a coarse per-IP limit of 20 requests/s.
+- **Storage and database readiness** (fixed after the first Azure deployment):
+  - Every image runs as uid **and** gid 10001. The images create their data directories (`/data/kyc-documents`, `/data/claim-documents`, `/data/blobs`, `/data/ai-usage`) owned `10001:10001` with mode `0700`, and a new named volume copies that.
+  - `storage-init` (core) and `ai-storage-init` (profile `ai`) are one-shot jobs on the official `postgres:16-alpine` image. They repair volumes created earlier or restored from a backup, with no network, a read-only root and only the `CHOWN`, `FOWNER` and `DAC_READ_SEARCH` capabilities. The services that write files start only after these jobs exit 0.
+  - The PostgreSQL healthchecks now pass only when the final server accepts TCP connections and the init script's last step is visible (`coverwise_notification` exists; the `vector` extension exists). The services also wait up to `DB_STARTUP_TIMEOUT` (90 s) for their database instead of crashing.
 - **Not yet run against a real VM or registry,** because there is no Docker engine on the development host. What has been checked:
   - the shell scripts pass `bash -n`;
   - the Compose configs were validated with `docker compose config`;

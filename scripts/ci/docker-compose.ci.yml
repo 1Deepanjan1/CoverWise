@@ -1,0 +1,9 @@
+# CI overlay for scripts/ci/live-tests.sh (used together with docker-compose.yml and docker-compose.hub.yml).
+# The test client reaches the published gateway port through the Docker bridge, exactly like Nginx does on the VM,
+# so the gateway trusts X-Forwarded-For from private ranges (the same setting as docker-compose.prod.yml) and the
+# per-client rate limits stay ON and are tested. Nothing here is used on the VM.
+services:
+  api-gateway:
+    environment:
+      TRUSTED_PROXIES: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      RATE_LIMIT_ENABLED: "true"

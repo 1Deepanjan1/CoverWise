@@ -522,3 +522,17 @@ Rules:
   4. push.
 - **Secrets.** Never in images: no secret build args or labels (contract-tested), a hardened `.dockerignore`, and runtime-only `.env`. Docker Hub tokens are typed by the operator at `docker login` and never handled by the scripts.
 - **Deploy and rollback.** Hub deploys pull before touching anything. On failure they roll back to the recorded tag, and a manual rollback swaps current and previous.
+
+### 20.3 CI/CD (GitHub Actions) and runtime hardening (2026-12-07)
+- **Pipeline.** `.github/workflows/ci-cd.yml`, on pushes to `main` and manual runs.
+  - Unit job: lint, all unit suites, offline contract tests, frontend.
+  - Images job: throwaway `.env` with the fake AI provider → registry preflight → build and scan of all 13 images → live Docker Compose tests → publish.
+  - It never deploys. The VM keeps running its recorded tag until an operator runs `deploy.sh`.
+- **Publish gate.** Publishing needs all of: a run on `main`, the repository variable `CI_PUBLISH=true`, and every earlier step passed. It goes only through `publish-images.sh`, which re-scans, refuses a public repository, and refuses any tag that already exists or cannot be verified. Tags are therefore write-once.
+- **Trust boundary.** The GitHub repository is public; the Docker Hub repository is private.
+  - Docker Hub credentials are repository secrets used by one step (`docker login --password-stdin`), on `main` only.
+  - There is no pull-request trigger, and the workflow token is read-only (`contents: read`).
+  - Only GitHub's own actions are used, pinned to commit SHAs.
+  - Nothing is uploaded as an artifact.
+- **Database readiness.** PostgreSQL healthchecks pass only once the final server is on TCP and the init script has finished. `Database.wait_until_ready()` in the shared app factory also waits up to `DB_STARTUP_TIMEOUT` before `create_all`.
+- **File storage ownership.** Service images run as uid/gid 10001 and own `/data/*` (mode 0700). One-shot `storage-init` / `ai-storage-init` containers repair existing volumes before the customer, claims, document and rag services start. They use the official `postgres:16-alpine` image, with no network, a read-only root and minimal capabilities.

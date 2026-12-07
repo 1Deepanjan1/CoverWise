@@ -174,3 +174,17 @@ No new paid services.
   - The operator logs in and out on the VM.
   - Only repository names and commit tags go in `.env`.
 - **Approval required.** Pushing images, creating the VM and pushing to GitHub each need the user's explicit approval.
+
+## 20. CI/CD (GitHub Actions, 2026-12-07)
+- **Keep the gates.** Publishing stays behind `main` + `CI_PUBLISH == 'true'` + `publish-images.sh`; this is contract-tested in `tests/contract/test_ci_workflow.py`. Never add any of these:
+  - `continue-on-error`, `|| true` or `always()` on a test, scan or publish step;
+  - a pull-request trigger with secrets;
+  - a direct `docker push`.
+- **Tags are write-once.** Never overwrite or delete a published tag from CI. An inconclusive registry check must fail.
+- **Public logs.** The GitHub repository is public.
+  - Never echo secrets, `.env` contents or tokens, and keep masking generated values.
+  - Upload no artifacts that contain images, data-bearing logs or `.env`.
+- **Actions.** Only actions pinned to a full commit SHA. Update the SHA and its version comment together.
+- **AI stays fake in CI.** The live tests check `AI_PROVIDER=fake` before running. Never add Azure OpenAI keys to GitHub.
+- **No automatic deployment** to the VM or Azure without a new, explicit approval.
+- **Storage.** A new service that writes files must create its directory in the Dockerfile (owned 10001:10001, mode 0700), mount a named volume, and add that volume to `storage-init` (or `ai-storage-init`).

@@ -5,13 +5,14 @@ named volumes. `docker compose config` (HARNESS.md §9) checks the same files wi
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-AI_SERVICES = {"knowledge-db", "document-service", "rag-service", "knowledge-seed"}
+AI_SERVICES = {"knowledge-db", "document-service", "rag-service", "knowledge-seed", "ai-storage-init"}
 CORE_SERVICES = {
     "postgres", "auth-service", "customer-service", "catalog-service", "quote-service", "policy-service",
-    "payment-service", "claims-service", "notification-service", "api-gateway", "frontend",
+    "payment-service", "claims-service", "notification-service", "api-gateway", "frontend", "storage-init",
 }  # fmt: skip
 
 
@@ -109,7 +110,7 @@ def test_prod_publishes_no_internal_ports():
 
 # ---------------------------------------------------------------- Docker Hub overlay (publish / pull deploys)
 HUB = load("scripts/deploy/docker-compose.hub.yml")
-CUSTOM_IMAGES = (CORE_SERVICES - {"postgres"}) | {"document-service", "rag-service"}
+CUSTOM_IMAGES = (CORE_SERVICES - {"postgres", "storage-init"}) | {"document-service", "rag-service"}
 
 
 def test_hub_overlay_names_every_custom_image_in_one_repository():
@@ -147,3 +148,75 @@ def test_no_build_args_or_labels_carry_secrets():
 
 def test_official_images_are_not_republished():
     assert "postgres" not in HUB["services"] and "knowledge-db" not in HUB["services"]
+    assert "storage-init" not in HUB["services"] and "ai-storage-init" not in HUB["services"]
+
+
+# ---------------------------------------------------------------- fixes from the first Azure deployment (2026-12-07)
+@pytest.mark.parametrize(
+    ("name", "database", "last_step"),
+    [("postgres", "coverwise_notification", "SELECT 1"), ("knowledge-db", "coverwise_knowledge", "extname = 'vector'")],
+)
+def test_database_healthcheck_waits_for_initialisation(name, database, last_step):
+    # pg_isready on the local socket also answers while the entrypoint's temporary init server runs (no TCP, roles
+    # and databases not created yet), so services started too early. Ready = TCP + the init script's last result.
+    health = BASE["services"][name]["healthcheck"]
+    test = health["test"][1]
+    assert "pg_isready -q -h 127.0.0.1" in test
+    assert f"-d {database}" in test and last_step in test and "grep -qx 1" in test
+    assert 'PGPASSWORD="$$POSTGRES_PASSWORD"' in test  # $$: read inside the container, never interpolated
+    assert health["start_period"] and health["retries"] >= 30
+
+
+def test_services_also_wait_for_their_database_at_startup():
+    factory = (ROOT / "services/common/coverwise_common/app_factory.py").read_text(encoding="utf-8")
+    assert "database.wait_until_ready(" in factory
+
+
+STORAGE = {  # service -> (volume, mount point, storage-init service)
+    "customer-service": [("kycdocs", "/data/kyc-documents", "storage-init")],
+    "claims-service": [("claimdocs", "/data/claim-documents", "storage-init")],
+    "document-service": [
+        ("knowledgeblobs", "/data/blobs", "ai-storage-init"),
+        ("aiusage", "/data/ai-usage", "ai-storage-init"),
+    ],
+    "rag-service": [("aiusage", "/data/ai-usage", "ai-storage-init")],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("service", sorted(STORAGE))
+def test_document_volumes_are_repaired_before_the_service_starts(service):
+    svc = BASE["services"][service]
+    for volume, mount, init in STORAGE[service]:
+        assert f"{volume}:{mount}" in svc["volumes"]
+        assert svc["depends_on"][init] == {"condition": "service_completed_successfully"}, (service, init)
+        init_svc = BASE["services"][init]
+        assert any(v.startswith(f"{volume}:/volumes/") for v in init_svc["volumes"]), (init, volume)
+    db = "postgres" if init == "storage-init" else "knowledge-db"
+    assert svc["depends_on"][db] == {"condition": "service_healthy"}
+
+
+@pytest.mark.parametrize("name", ["storage-init", "ai-storage-init"])
+def test_storage_init_is_minimal_one_shot_root_job(name):
+    svc = BASE["services"][name]
+    assert svc["image"] == "postgres:16-alpine"  # official image, already pulled: nothing to build or publish
+    assert svc["restart"] == "no" and svc["network_mode"] == "none" and svc["read_only"] is True
+    assert svc["cap_drop"] == ["ALL"] and set(svc["cap_add"]) == {"CHOWN", "FOWNER", "DAC_READ_SEARCH"}
+    assert "no-new-privileges:true" in svc["security_opt"]
+    assert "ports" not in svc and "env_file" not in svc and "environment" not in svc  # sees no secrets
+    script = svc["command"][0]
+    assert "chown -h 10001:10001" in script and 'chmod 0700 "$$d"' in script and "set -eu" in script
+    assert svc["volumes"] and all(v.split(":")[1].startswith("/volumes/") for v in svc["volumes"])
+
+
+@pytest.mark.parametrize("service", sorted(STORAGE) + ["auth-service", "api-gateway"])
+def test_images_use_fixed_uid_and_gid_and_own_their_data_directories(service):
+    path = ROOT / ("api-gateway" if service == "api-gateway" else f"services/{service}") / "Dockerfile"
+    text = path.read_text(encoding="utf-8")
+    assert "groupadd --system --gid 10001 appuser && useradd --system --uid 10001 --gid 10001 appuser" in text
+    for _volume, mount, _init in STORAGE.get(service, []):
+        assert re.search(rf"install -d -o 10001 -g 10001 -m 0700 [^\n]*{re.escape(mount)}", text), (service, mount)
+
+
+def test_restore_sets_the_same_owner_and_mode():
+    restore = (ROOT / "scripts/deploy/restore.sh").read_text(encoding="utf-8")
+    assert "chown -R 10001:10001 /data && chmod 0700 /data" in restore

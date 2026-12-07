@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
+from . import config
 from .db import Base, Database
 from .errors import register_error_handlers
 from .logging_setup import add_request_middleware, setup_logging
@@ -23,6 +24,8 @@ def create_service_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # PostgreSQL may still be initialising or restarting when the container starts: wait for it first
+        database.wait_until_ready(timeout=float(config.env("DB_STARTUP_TIMEOUT", "90") or "90"))
         if before_create:  # e.g. CREATE EXTENSION vector, which must exist before tables are created
             before_create(database)
         database.create_all(Base)

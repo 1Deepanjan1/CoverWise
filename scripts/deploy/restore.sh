@@ -59,7 +59,7 @@ say "Uploaded documents"
 for vol in "${FILE_VOLUMES[@]}"; do
   [[ -f "$SRC/$vol.tgz" ]] || continue
   D run --rm -v "${PROJECT}_$vol:/data" -v "$(cd "$SRC" && pwd):/backup:ro" alpine \
-    sh -c "find /data -mindepth 1 -delete && tar xzf /backup/$vol.tgz -C /data && chown -R 10001 /data"
+    sh -c "find /data -mindepth 1 -delete && tar xzf /backup/$vol.tgz -C /data && chown -R 10001:10001 /data && chmod 0700 /data"
   echo "  $vol restored"
 done
 

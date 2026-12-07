@@ -53,7 +53,11 @@ FORBIDDEN_FILES: list[tuple[re.Pattern[str], str, bool]] = [
     (re.compile(r"(^|/)\.(npmrc|pypirc|netrc|git-credentials)$"), "credential file", False),
     (re.compile(r"(^|/)\.git(/|$)"), "git metadata", False),
     (re.compile(r"(^|/)\.claude(/|$)"), "local tool settings", False),
-    (re.compile(r"(^|/)(backups|kyc-documents|claim-documents)(/|$)"), "backups / uploaded documents", True),
+    (
+        re.compile(r"(^|/)(backups|kyc-documents|claim-documents)(/|$)|^data/(blobs|ai-usage)(/|$)"),
+        "backups / uploaded documents",
+        True,
+    ),
     (re.compile(r"\.(dump|bak)$"), "database dump / backup", False),
 ]
 # Certificates (public) are normal in system and vendored paths; elsewhere they need a look.
