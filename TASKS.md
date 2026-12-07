@@ -218,3 +218,11 @@ AI feature development (Steps 2–5) is paused for the trainer's Docker exercise
   5. live suite and evaluations through an SSH tunnel;
   6. rollback and restore drills;
   7. delete the VM.
+- [x] VM: all 13 images built from `5409e1a` (user).
+- [x] Scanner fixes:
+  - empty mount points and `/var/backups` allowed, files inside still fail;
+  - root-level `.env`/`.git` detection fixed;
+  - files over 20 MB content-scanned in chunks;
+  - 2 reviewed dependency findings pinned as "known".
+
+  18 new regression tests (HARNESS §11).

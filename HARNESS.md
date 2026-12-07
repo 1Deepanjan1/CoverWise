@@ -181,3 +181,17 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 | Not run here | Real builds, `docker save` of real images, Docker Hub push and pull, and containers. They need the Azure VM (no Docker engine on this host) | Pending |
 
 Also fixed while testing: `smoke()` in `lib.sh` used `curl -f … | grep -q` under `pipefail`. That would have failed every deploy on a real VM: a 401 makes `curl -f` exit non-zero, and `grep -q` can close the pipe early. It now compares status codes and bodies captured into variables.
+
+**Scanner fixes after the first real build on the VM (2026-12-07; 13 images built from `5409e1a`):**
+- **Directory entries.** `/data/kyc-documents` and `/data/claim-documents` are volume mount points that the customer and claims Dockerfiles create (`mkdir` + `chown`). `/var/backups` comes empty with Debian. These failed as "backups / uploaded documents". Now:
+  - directory entries for data locations are allowed;
+  - every file inside them still fails;
+  - `.git` and `.claude` directory entries still fail.
+- **Root-level dotfiles were missed** (found while fixing the above). `lstrip("./")` turned `.env` and `.git/config` at the image root into `env` and `git/config`. Paths are now normalised without dropping the leading dot.
+- **Files over 20 MB were not content-scanned.** They are now read in 8 MB chunks with an overlap of at least 4 KB, or the longest `.env` secret if longer, so nothing is skipped. On Linux these are likely `/usr/local/bin/node` and numpy's OpenBLAS library.
+- **Dependency warnings were reviewed** against the same pinned packages (`.venv`) and `frontend/node_modules`. Only two kinds:
+  - `cryptography/.../serialization/ssh.py` (plus its `.pyc`): the OpenSSH key-format marker constant, with no key material;
+  - PyJWT's `METADATA`: the README example token.
+
+  Both are now listed as "known" findings, each pinned to that file and that pattern. A `.env` value in those files, another pattern in them, the same pattern in any other package, or the same text in application code is still reported. Use `SCAN_VERBOSE=1` to list them. `node_modules` had no findings.
+- **Tests.** `tests/contract/test_image_scan.py` now has 37 tests (18 new). The 11 that target the fixed behaviour fail against the scanner from `5409e1a`.

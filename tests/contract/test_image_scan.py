@@ -28,6 +28,11 @@ def _tar_bytes(files: dict[str, bytes], gzipped: bool = False) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tf:
         for name, data in files.items():
+            if name.endswith("/"):  # directory entry, as `mkdir` in a Dockerfile produces
+                info = tarfile.TarInfo(name.rstrip("/"))
+                info.type = tarfile.DIRTYPE
+                tf.addfile(info)
+                continue
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tf.addfile(info, io.BytesIO(data))
@@ -180,3 +185,101 @@ def test_cli_exit_codes(tmp_path, env_file, capsys):
     assert scan_image.main([str(tmp_path / "missing.tar")]) == 2
     out = capsys.readouterr().out
     assert "[ok] clean" in out and "[FAIL]" in out
+
+
+# ---------------------------------------------------------------- regressions found on the VM (2026-12-07)
+def test_data_mount_points_and_var_backups_directories_are_allowed(tmp_path):
+    # customer/claims Dockerfiles create empty volume mount points; Debian ships an empty /var/backups
+    archive = make_image(tmp_path, [
+        {"var/": b"", "var/backups/": b"", "usr/share/doc/": b""},
+        {"data/": b"", "data/kyc-documents/": b"", "data/claim-documents/": b"", "app/backups/": b""},
+    ])  # fmt: skip
+    report = scan(archive)
+    assert report.failures == []
+    assert report.warnings == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["data/kyc-documents/42/pan.enc", "data/claim-documents/7/bill.pdf", "var/backups/passwd.bak",
+     "var/backups/dpkg.status.0", "app/backups/20261207/auth.dump", "data/kyc-documents/readme.txt"],
+)  # fmt: skip
+def test_files_inside_allowed_directories_still_fail(tmp_path, path):
+    archive = make_image(tmp_path, [{"data/kyc-documents/": b"", "var/backups/": b""}, {path: b"x"}])
+    report = scan(archive)
+    assert any(f"/{path}" in f for f in report.failures), path
+
+
+def test_sensitive_directory_entries_still_fail(tmp_path):
+    report = scan(make_image(tmp_path, [{"app/.git/": b"", "app/.claude/": b""}]))
+    assert any("git metadata: /app/.git (directory)" in f for f in report.failures)
+    assert any("local tool settings: /app/.claude (directory)" in f for f in report.failures)
+
+
+@pytest.mark.parametrize("name", [".env", "./.env", "/.env", ".git/config", "./.docker/config.json"])
+def test_root_level_dotfiles_are_detected(tmp_path, name):
+    # lstrip("./") used to turn ".env" into "env", hiding dot files at the image root
+    report = scan(make_image(tmp_path, [{name: b"x"}]))
+    assert report.failures, name
+
+
+def test_large_files_are_scanned_in_chunks_not_skipped(tmp_path, env_file, monkeypatch):
+    monkeypatch.setattr(scan_image, "MAX_FILE_BYTES", 1024)
+    monkeypatch.setattr(scan_image, "CHUNK_BYTES", 256)
+    filler = b"\0" * 250
+    # the secret value and a token both straddle chunk boundaries
+    blob = filler + FAKE_JWT_SECRET.encode() + filler * 3 + b"dckr_pat_" + b"B" * 30 + filler * 3
+    report = scan(make_image(tmp_path, [{"usr/local/bin/bigbinary": blob}]), env_file)
+    assert report.large_files == 1
+    assert any("value of JWT_SECRET" in f for f in report.failures)
+    assert any("Docker Hub access token" in w for w in report.warnings)  # vendored path: warning
+
+
+def test_large_clean_file_passes(tmp_path, env_file, monkeypatch):
+    monkeypatch.setattr(scan_image, "MAX_FILE_BYTES", 1024)
+    monkeypatch.setattr(scan_image, "CHUNK_BYTES", 256)
+    report = scan(make_image(tmp_path, [{"usr/local/bin/node": b"\x7fELF" + b"\0" * 5000}]), env_file)
+    assert report.failures == [] and report.warnings == [] and report.large_files == 1
+
+
+CRYPTO_SSH = "usr/local/lib/python3.12/site-packages/cryptography/hazmat/primitives/serialization/ssh.py"
+PYJWT_META = "usr/local/lib/python3.12/site-packages/PyJWT-2.10.1.dist-info/METADATA"
+SSH_MARKER = b'_SK_START = b"-----BEGIN OPENSSH ' + b'PRIVATE KEY-----"'
+# PyJWT's public README example ({"some": "payload"}), assembled so repo secret scanners don't flag the fixture
+EXAMPLE_JWT = b".".join(
+    [
+        b"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+        b"eyJzb21lIjoicGF5bG9hZCJ9",
+        b"4twFt5NiznN84AWoo1d7KO1T_yoc0Z6XOpOVswacPZg",
+    ]
+)
+
+
+def test_reviewed_dependency_findings_are_known_not_warnings(tmp_path):
+    report = scan(make_image(tmp_path, [{CRYPTO_SSH: SSH_MARKER, PYJWT_META: b"Example: " + EXAMPLE_JWT}]))
+    assert report.failures == [] and report.warnings == []
+    assert len(report.known) == 2
+    assert any("OpenSSH key-format marker" in k for k in report.known)
+
+
+def test_known_findings_do_not_hide_anything_else(tmp_path, env_file):
+    other_pkg = "usr/local/lib/python3.12/site-packages/otherpkg/keys.py"
+    archive = make_image(tmp_path, [{
+        CRYPTO_SSH: SSH_MARKER + b"\nX = '" + FAKE_JWT_SECRET.encode() + b"'",   # real .env value in the known file
+        PYJWT_META: b"AKIA" + b"ABCDEFGHIJKLMNOP",                                      # different pattern, same file
+        other_pkg: SSH_MARKER,                                                   # same pattern, other package
+        "app/service/app/ssh.py": SSH_MARKER,                                    # app path: always a failure
+    }])  # fmt: skip
+    report = scan(archive, env_file)
+    assert any("ssh.py: contains the value of JWT_SECRET" in f for f in report.failures)
+    assert any("/app/service/app/ssh.py: looks like a private key" in f for f in report.failures)
+    assert any("otherpkg/keys.py: looks like a private key" in w for w in report.warnings)
+    assert any("METADATA: looks like a AWS access key id" in w for w in report.warnings)
+
+
+def test_cli_verbose_lists_known_findings(tmp_path, capsys):
+    archive = make_image(tmp_path, [{CRYPTO_SSH: SSH_MARKER}])
+    assert scan_image.main([archive, "--name", "img"]) == 0
+    assert "1 known dependency findings" in capsys.readouterr().out
+    assert scan_image.main([archive, "--name", "img", "--verbose"]) == 0
+    assert "known " in capsys.readouterr().out

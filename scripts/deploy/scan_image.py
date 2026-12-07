@@ -15,6 +15,11 @@ Checks:
   * the exact values of secrets from --env-file (e.g. the VM's .env) anywhere in config, history or layer content.
 Findings in vendored/system paths (site-packages, node_modules, /usr, /etc) for generic patterns are warnings;
 everything else, and any match of a real .env value, fails. Secret values are never printed.
+  * Directory entries: empty volume mount points (/data/kyc-documents, /data/claim-documents) and Debian's
+    /var/backups are expected; only the files inside them are reported.
+  * Every regular file is content-scanned; files over 20 MB are read in overlapping chunks, never skipped.
+  * Reviewed, exactly-pinned dependency findings (KNOWN_VENDOR_FINDINGS) are listed as "known" instead of
+    "warn"; they never hide a .env value match, a failure, or the same pattern anywhere else.
 Exit codes: 0 clean, 1 findings, 2 usage or unreadable archive.
 """
 
@@ -28,24 +33,28 @@ import tarfile
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_FILE_BYTES = 20 * 1024 * 1024  # files larger than this are content-scanned in chunks
+CHUNK_BYTES = 8 * 1024 * 1024
+MIN_OVERLAP = 4096  # bytes carried between chunks, so a match across a chunk boundary is not missed
 SECRET_NAME = re.compile(r"(PASS(WORD|WD)?|SECRET|TOKEN|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY|_KEY)$|^KEY$", re.I)
 # Variables that look secret by name but are public by design in the official base images.
 SAFE_NAMES = {"GPG_KEY", "PYTHON_GPG_KEY", "NODE_GPG_KEY"}
 # Values that are not secrets even under a secret-looking name.
 TRIVIAL_VALUES = {"", "fake", "true", "false", "none", "null", "changeme", "dummy", "x"}
 
-FORBIDDEN_FILES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"(^|/)\.env(\.(?!example$|sample$|template$)[^/]+)?$"), "dotenv file"),
-    (re.compile(r"\.(db|sqlite|sqlite3)$|\.db-(wal|shm|journal)$"), "database file"),
-    (re.compile(r"(^|/)id_(rsa|dsa|ecdsa|ed25519)$"), "SSH private key"),
-    (re.compile(r"\.(key|p12|pfx|jks|keystore)$"), "private key / keystore"),
-    (re.compile(r"(^|/)\.docker/config\.json$"), "Docker registry credentials"),
-    (re.compile(r"(^|/)\.(npmrc|pypirc|netrc|git-credentials)$"), "credential file"),
-    (re.compile(r"(^|/)\.git(/|$)"), "git metadata"),
-    (re.compile(r"(^|/)\.claude(/|$)"), "local tool settings"),
-    (re.compile(r"(^|/)(backups|kyc-documents|claim-documents)(/|$)"), "backups / uploaded documents"),
-    (re.compile(r"\.(dump|bak)$"), "database dump / backup"),
+# (pattern, what, directory entry allowed). "Directory allowed" rules match data locations, not data: an empty
+# directory there is fine (volume mount point, Debian's /var/backups), every file inside it is still reported.
+FORBIDDEN_FILES: list[tuple[re.Pattern[str], str, bool]] = [
+    (re.compile(r"(^|/)\.env(\.(?!example$|sample$|template$)[^/]+)?$"), "dotenv file", False),
+    (re.compile(r"\.(db|sqlite|sqlite3)$|\.db-(wal|shm|journal)$"), "database file", False),
+    (re.compile(r"(^|/)id_(rsa|dsa|ecdsa|ed25519)$"), "SSH private key", False),
+    (re.compile(r"\.(key|p12|pfx|jks|keystore)$"), "private key / keystore", False),
+    (re.compile(r"(^|/)\.docker/config\.json$"), "Docker registry credentials", False),
+    (re.compile(r"(^|/)\.(npmrc|pypirc|netrc|git-credentials)$"), "credential file", False),
+    (re.compile(r"(^|/)\.git(/|$)"), "git metadata", False),
+    (re.compile(r"(^|/)\.claude(/|$)"), "local tool settings", False),
+    (re.compile(r"(^|/)(backups|kyc-documents|claim-documents)(/|$)"), "backups / uploaded documents", True),
+    (re.compile(r"\.(dump|bak)$"), "database dump / backup", False),
 ]
 # Certificates (public) are normal in system and vendored paths; elsewhere they need a look.
 CERT_FILE = re.compile(r"\.(pem|crt|cer)$")
@@ -64,6 +73,22 @@ CONTENT_PATTERNS: list[tuple[re.Pattern[bytes], str]] = [
     (re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "JSON Web Token"),
 ]
 
+# Dependency findings reviewed by hand (2026-12-07). Each entry is pinned to one vendored file and one pattern:
+# the same pattern in any other file, any .env value match and anything outside vendored paths are unaffected.
+KNOWN_VENDOR_FINDINGS: list[tuple[re.Pattern[str], str, str]] = [
+    (
+        re.compile(r"/site-packages/cryptography/hazmat/primitives/serialization/"
+                   r"(ssh\.py|__pycache__/ssh\.cpython-\d+\.pyc)$"),
+        "private key",
+        "cryptography: OpenSSH key-format marker constant (_SK_START), no key material",
+    ),
+    (
+        re.compile(r"/site-packages/PyJWT-[0-9.]+\.dist-info/METADATA$"),
+        "JSON Web Token",
+        "PyJWT: README example token (payload {\"some\": \"payload\"})",
+    ),
+]  # fmt: skip
+
 
 @dataclass
 class Report:
@@ -72,7 +97,8 @@ class Report:
     warnings: list[str] = field(default_factory=list)
     layers: int = 0
     files: int = 0
-    skipped_large: int = 0
+    large_files: int = 0  # over MAX_FILE_BYTES, content-scanned in chunks
+    known: list[str] = field(default_factory=list)
 
     def fail(self, msg: str) -> None:
         if msg not in self.failures:
@@ -81,6 +107,10 @@ class Report:
     def warn(self, msg: str) -> None:
         if msg not in self.warnings:
             self.warnings.append(msg)
+
+    def note_known(self, msg: str) -> None:
+        if msg not in self.known:
+            self.known.append(msg)
 
 
 def load_env_secrets(path: str | None) -> dict[str, bytes]:
@@ -102,9 +132,23 @@ def load_env_secrets(path: str | None) -> dict[str, bytes]:
     return secrets
 
 
+def normalise(name: str) -> str:
+    """Layer member name -> path without "./" or "/" prefix. Keeps a leading dot (".env", ".git")."""
+    while name.startswith("./"):
+        name = name[2:]
+    return name.lstrip("/").rstrip("/")
+
+
 def is_vendor(path: str) -> bool:
-    p = path.lstrip("./")
+    p = normalise(path)
     return p.startswith(VENDOR_PREFIXES) or any(part in "/" + p for part in VENDOR_PARTS)
+
+
+def known_vendor_finding(path: str, label: str) -> str | None:
+    for pattern, known_label, reason in KNOWN_VENDOR_FINDINGS:
+        if known_label == label and pattern.search("/" + normalise(path)):
+            return reason
+    return None
 
 
 def check_assignments(text: str, where: str, env_secrets: dict[str, bytes], report: Report) -> None:
@@ -117,13 +161,31 @@ def check_assignments(text: str, where: str, env_secrets: dict[str, bytes], repo
     check_text(text.encode(), where, env_secrets, report, vendor=False)
 
 
-def check_text(data: bytes, where: str, env_secrets: dict[str, bytes], report: Report, vendor: bool) -> None:
+def check_text(
+    data: bytes, where: str, env_secrets: dict[str, bytes], report: Report, vendor: bool, path: str = ""
+) -> None:
     for name, value in env_secrets.items():
         if value in data:
             report.fail(f"{where}: contains the value of {name} from the env file")
     for pattern, label in CONTENT_PATTERNS:
         if pattern.search(data):
-            (report.warn if vendor else report.fail)(f"{where}: looks like a {label}")
+            msg = f"{where}: looks like a {label}"
+            if not vendor:
+                report.fail(msg)
+            elif reason := known_vendor_finding(path, label):
+                report.note_known(f"{msg} ({reason})")
+            else:
+                report.warn(msg)
+
+
+def check_stream(fh, where: str, env_secrets: dict[str, bytes], report: Report, vendor: bool, path: str) -> None:
+    """Content-scan a file of any size in overlapping chunks (memory stays bounded, nothing is skipped)."""
+    overlap = max([MIN_OVERLAP] + [len(v) for v in env_secrets.values()])
+    tail = b""
+    while chunk := fh.read(CHUNK_BYTES):
+        window = tail + chunk
+        check_text(window, where, env_secrets, report, vendor, path)
+        tail = window[-overlap:]
 
 
 def history_for_layers(config: dict, layer_count: int) -> list[str]:
@@ -141,7 +203,7 @@ def short(cmd: str, limit: int = 90) -> str:
 
 def scan_layer(layer: tarfile.TarFile, label: str, env_secrets: dict[str, bytes], report: Report) -> None:
     for member in layer:
-        path = member.name.lstrip("./")
+        path = normalise(member.name)
         if not path:
             continue
         base = PurePosixPath(path).name
@@ -149,23 +211,26 @@ def scan_layer(layer: tarfile.TarFile, label: str, env_secrets: dict[str, bytes]
             continue
         report.files += 1
         vendor = is_vendor(path)
-        for pattern, what in FORBIDDEN_FILES:
+        for pattern, what, dir_allowed in FORBIDDEN_FILES:
+            if member.isdir() and dir_allowed:
+                continue  # an empty data location (mount point, /var/backups); files inside are still checked
             if pattern.search(path):
                 if not vendor:
-                    report.fail(f"{label}: {what}: /{path}")
+                    report.fail(f"{label}: {what}: /{path}" + (" (directory)" if member.isdir() else ""))
                 else:
                     report.warn(f"{label}: {what} in a vendored/system path: /{path}")
         if CERT_FILE.search(path) and not vendor:
             report.warn(f"{label}: certificate file outside system paths (check it is public): /{path}")
         if not member.isfile():
             continue
-        if member.size > MAX_FILE_BYTES:
-            report.skipped_large += 1
-            continue
         fh = layer.extractfile(member)
         if fh is None:
             continue
-        check_text(fh.read(), f"{label}: /{path}", env_secrets, report, vendor)
+        if member.size > MAX_FILE_BYTES:
+            report.large_files += 1
+            check_stream(fh, f"{label}: /{path}", env_secrets, report, vendor, path)
+        else:
+            check_text(fh.read(), f"{label}: /{path}", env_secrets, report, vendor, path)
 
 
 def scan_archive(archive: str, env_secrets: dict[str, bytes], name: str = "") -> Report:
@@ -208,15 +273,18 @@ def scan_archive(archive: str, env_secrets: dict[str, bytes], name: str = "") ->
     return report
 
 
-def print_report(report: Report) -> None:
+def print_report(report: Report, verbose: bool = False) -> None:
     status = "FAIL" if report.failures else "ok"
     print(f"[{status}] {report.image}: {report.layers} layers, {report.files} files", end="")
-    large = report.skipped_large
-    print(f", {large} files over {MAX_FILE_BYTES // 2**20} MB not content-scanned" if large else "")
+    large = report.large_files
+    print(f", {large} files over {MAX_FILE_BYTES // 2**20} MB scanned in chunks" if large else "", end="")
+    print(f", {len(report.known)} known dependency findings" if report.known else "")
     for msg in report.failures:
         print(f"  FAIL  {msg}")
     for msg in report.warnings:
         print(f"  warn  {msg}")
+    for msg in report.known if verbose else []:
+        print(f"  known {msg}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -224,13 +292,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("archive", help="output of `docker save <image>`")
     ap.add_argument("--env-file", help="env file whose secret values must not appear in the image (e.g. .env)")
     ap.add_argument("--name", default="", help="image name for the report")
+    ap.add_argument("--verbose", action="store_true", help="also list the reviewed, known dependency findings")
     args = ap.parse_args(argv)
     try:
         report = scan_archive(args.archive, load_env_secrets(args.env_file), args.name)
     except (OSError, KeyError, ValueError, tarfile.TarError, json.JSONDecodeError) as exc:
         print(f"[ERROR] cannot scan {args.name or args.archive}: {exc}", file=sys.stderr)
         return 2
-    print_report(report)
+    print_report(report, args.verbose)
     return 1 if report.failures else 0
 
 
