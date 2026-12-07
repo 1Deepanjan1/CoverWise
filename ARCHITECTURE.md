@@ -505,3 +505,20 @@ Rules:
   - `rollback.sh` tolerates AI images that have no `:previous`.
   - Nginx allows 21 MB on `/api/documents`.
 - **Guardrails unchanged.** Same images, authentication, scope refusals, grounding and token budget as the native mode. The provider defaults to `fake`.
+
+### 20.2 Docker Hub images and pull-based deploys (2026-12-07)
+- **Registry layout.** One **private** Docker Hub repository; the service is in the tag: `<user>/coverwise:<service>-<commit>`.
+  - 13 images per commit: 11 backend images, plus `frontend-<commit>` (core UI) and `frontend-ai-<commit>` (AI UI).
+  - `knowledge-seed` reuses the document-service image.
+  - The official `postgres:16-alpine` and `pgvector/pgvector:pg16` images are not republished.
+- **Tags.** The short git commit, so tags are immutable. There is no moving `latest` tag.
+- **Overlay.** `scripts/deploy/docker-compose.hub.yml` adds `image:` names, OCI revision labels and `pull_policy: missing`. Base Compose files are unchanged.
+- **Frontend variants.** The Vite flags are baked in at build time. Both variants use `VITE_API_URL=/api`, so one image works on any host behind Nginx. `FRONTEND_VARIANT` (`""` or `-ai`) follows `COVERWISE_AI`.
+- **Image source.** Set by `IMAGE_SOURCE` = `build` (default, unchanged behaviour) or `hub`. Hub state lives in `.env`: `IMAGE_SOURCE`, `DOCKERHUB_REPO`, `IMAGE_TAG`, `IMAGE_TAG_PREVIOUS`. These are names and commits only, never credentials.
+- **Publish gate** (`publish-images.sh`):
+  1. build every image;
+  2. run `scan-images.sh` on each image's layers, config and build history, plus a search for every secret value in `.env`;
+  3. refuse a public repository (unauthenticated HTTP 200), and require `--confirm-private` when the repository is invisible (private or missing);
+  4. push.
+- **Secrets.** Never in images: no secret build args or labels (contract-tested), a hardened `.dockerignore`, and runtime-only `.env`. Docker Hub tokens are typed by the operator at `docker login` and never handled by the scripts.
+- **Deploy and rollback.** Hub deploys pull before touching anything. On failure they roll back to the recorded tag, and a manual rollback swaps current and previous.

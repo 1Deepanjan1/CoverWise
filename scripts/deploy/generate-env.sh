@@ -73,6 +73,9 @@ umask 077
   echo "DOCUMENT_DB_PASSWORD=$(rand 40)"
   echo "# AI stays offline/free unless you deliberately configure Azure OpenAI (paid) later."
   echo "AI_PROVIDER=fake"
+  echo
+  echo "# Docker Hub (scripts/deploy/publish-images.sh / deploy.sh with IMAGE_SOURCE=hub). Names only, never tokens:"
+  echo "# DOCKERHUB_REPO=<dockerhub-user>/coverwise"
 } > .env
 chmod 600 .env
 

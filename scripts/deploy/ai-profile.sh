@@ -44,5 +44,8 @@ case "${1:-status}" in
 esac
 chmod 600 .env
 
-say "Redeploying (gateway routes and the frontend build follow COVERWISE_AI)"
+say "Redeploying (gateway routes and the frontend image follow COVERWISE_AI)"
+if hub_mode && [[ -n "$(env_get IMAGE_TAG)" ]]; then
+  export IMAGE_TAG="$(env_get IMAGE_TAG)"  # same published commit; only the frontend variant and profile change
+fi
 exec bash scripts/deploy/deploy.sh

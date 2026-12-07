@@ -164,3 +164,13 @@ No new paid services.
 - **Approved for Step 4** (LangGraph claim-assessment agent, human approval mandatory): `langgraph` and `langgraph-checkpoint-sqlite` (MIT).
   - Install them only when Step 4 starts; pin exact versions and add them to the claims-service requirements and `requirements-dev.txt` at that point.
   - Not approved: LangChain model wrappers (keep calling models through `coverwise_ai`) and LangSmith or any hosted tracing.
+
+## 19. Docker images and Docker Hub (2026-12-07)
+- **Images never contain secrets.** No secret `ARG`/`ENV`/labels; sensitive values come only from `.env` at run time.
+  - Keep `.dockerignore` excluding `.env*`, databases, keys, backups, `.git`, `.claude`.
+- **Publishing is gated.** Every push goes through `scripts/deploy/publish-images.sh`: scan of layers, config and history, and a private-repository check. Never `docker push` by hand.
+- **Credentials stay with the operator.**
+  - Never handle, store or print Docker Hub credentials or tokens.
+  - The operator logs in and out on the VM.
+  - Only repository names and commit tags go in `.env`.
+- **Approval required.** Pushing images, creating the VM and pushing to GitHub each need the user's explicit approval.

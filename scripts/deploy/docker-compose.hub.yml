@@ -1,0 +1,74 @@
+# Docker Hub overlay: gives every CoverWise image a registry name, so the same images can be built and pushed
+# once (scripts/deploy/publish-images.sh) and then pulled and run anywhere (deploy.sh with IMAGE_SOURCE=hub).
+#
+#   docker compose -f docker-compose.yml -f scripts/deploy/docker-compose.prod.yml \
+#                  -f scripts/deploy/docker-compose.hub.yml [--profile ai] pull|up|config
+#
+# Layout: ONE private repository, with the service name in the tag.
+#   ${DOCKERHUB_REPO}:<service>-${IMAGE_TAG}       e.g. <user>/coverwise:auth-service-39ff5f9
+#   frontend has two variants: frontend-<tag> (core UI) and frontend-ai-<tag> (AI UI); FRONTEND_VARIANT is ""
+#   or "-ai" and is set by scripts/deploy/lib.sh from COVERWISE_AI.
+# IMAGE_TAG is the git commit (short SHA), so tags are immutable and a rollback is just the previous SHA.
+# Images hold no secrets: everything sensitive comes from .env at run time (env_file), never from build args.
+# Official images (postgres, pgvector) are pulled from Docker Hub as they are and are not re-published.
+
+x-hub-build: &hub-build
+  labels:
+    org.opencontainers.image.revision: ${IMAGE_TAG:?set IMAGE_TAG (git commit)}
+    org.opencontainers.image.title: coverwise
+
+services:
+  auth-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO (namespace/repository)}:auth-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  customer-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:customer-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  catalog-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:catalog-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  quote-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:quote-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  policy-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:policy-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  payment-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:payment-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  claims-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:claims-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  notification-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:notification-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  api-gateway:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:api-gateway-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  frontend:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:frontend${FRONTEND_VARIANT:-}-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+
+  # ------------------------------------------------------------------ profile "ai"
+  document-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:document-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  rag-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:rag-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
+  knowledge-seed:   # reuses the document-service image: nothing extra to build or publish
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:document-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: !reset null
+    pull_policy: missing

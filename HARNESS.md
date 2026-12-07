@@ -169,3 +169,15 @@ Or in one step: `bash scripts/vm/run-pgvector-tests.sh` (creates `.env.ai-test` 
 | Real Compose parser | `docker compose --env-file <dummy env> -f docker-compose.yml [-f scripts/deploy/docker-compose.prod.yml] [--profile ai] config`, for all 4 combinations. Core: 11 services and no AI. AI: 15 services. Prod publishes only the gateway and frontend, on 127.0.0.1 |
 | Shell scripts | `bash -n scripts/deploy/*.sh scripts/db/init-knowledge-db.sh` |
 | Not run here | Starting the containers needs a Docker engine (this Windows Server host has none). Run `docker compose --profile ai up --build -d` and `scripts/deploy/deploy.sh` on a Linux host or VM before relying on them |
+
+## 11. Docker Hub image pipeline harness (2026-12-07)
+| Check | How | Result |
+|---|---|---|
+| Image scanner | `tests/contract/test_image_scan.py`: synthetic `docker save` archives (OCI and legacy layouts, gzip layers). Cases: a file deleted in a later layer; forbidden files; `.env` secret values in content, history and config; ARG/ENV/RUN build args; labels; vendor-path warnings; tokens; exit codes | 19 passed |
+| Scanner on real base images | Config and history checks on the public `python:3.12-slim` and `node:20-alpine` configs (registry API, read-only) | No false positives |
+| Compose rules | `tests/contract/test_compose.py` gains 5 hub-overlay tests: one repository with the service in the tag, frontend variants, seed reuses the document image, no secret build args or labels, official images not republished | 12 passed |
+| Compose parser | `docker compose ... -f scripts/deploy/docker-compose.hub.yml --profile ai config`, with both frontend variants; a missing `DOCKERHUB_REPO`/`IMAGE_TAG` fails clearly | ok |
+| Deploy, rollback and publish flows | A mock `docker`/`curl` in a scratch copy. Scenarios: first hub deploy; unhealthy deploy with automatic rollback; AI-profile deploy (frontend `-ai`, seed awaited); manual rollback and roll-forward; failed pull changes nothing; publish dry run; public repository refused; private repository needs confirmation; 13 pushes; a scan failure blocks the push | 37/38. The one miss is `chmod 600`, which NTFS ignores under Git Bash |
+| Not run here | Real builds, `docker save` of real images, Docker Hub push and pull, and containers. They need the Azure VM (no Docker engine on this host) | Pending |
+
+Also fixed while testing: `smoke()` in `lib.sh` used `curl -f … | grep -q` under `pipefail`. That would have failed every deploy on a real VM: a 401 makes `curl -f` exit non-zero, and `grep -q` can close the pipe early. It now compares status codes and bodies captured into variables.

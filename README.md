@@ -234,6 +234,8 @@ Data persists in the named volumes `knowledgedb`, `knowledgeblobs` (policy PDFs)
 
 The core platform ran on an Azure VM behind Nginx with HTTPS until the training environment was reset on 2026-12-04. Deployment is paused.
 
+**Docker Hub images.** The images can also be published to one private Docker Hub repository, as `<user>/coverwise:<service>-<commit>` with `frontend-<commit>` and `frontend-ai-<commit>` variants. They are then pulled and deployed with Compose: `publish-images.sh` scans every layer and the build history before pushing, and `deploy.sh` runs with `IMAGE_SOURCE=hub`. See the "Docker Hub flow" in [`scripts/deploy/README.md`](scripts/deploy/README.md).
+
 To redeploy, use [`scripts/deploy/`](scripts/deploy/README.md): create the VM (print-only unless `-Execute`), push a committed release over SSH, then bootstrap Docker, Nginx and TLS, generate secrets, and deploy with automatic rollback, backups and restore. The VM's `.env` is generated on the VM and never stored in the repository.
 
 The staging-rehearsal tooling for upgrading a running VM (`scripts/vm/staging.sh`, `docker-compose.staging.yml`, [docs/deployment-claim-documents.md](docs/deployment-claim-documents.md)) is kept.

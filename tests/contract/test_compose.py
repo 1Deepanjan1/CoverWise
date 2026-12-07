@@ -2,6 +2,7 @@
 "ai" profile, the core stack never depends on them, production publishes no internal ports and AI data is on
 named volumes. `docker compose config` (HARNESS.md §9) checks the same files with the real Compose parser."""
 
+import re
 from pathlib import Path
 
 import yaml
@@ -104,3 +105,45 @@ def test_prod_publishes_no_internal_ports():
         ports = prod[name]["ports"]
         assert ports["__tag__"] == "override"
         assert all(p.startswith("127.0.0.1:") for p in ports["value"]), name
+
+
+# ---------------------------------------------------------------- Docker Hub overlay (publish / pull deploys)
+HUB = load("scripts/deploy/docker-compose.hub.yml")
+CUSTOM_IMAGES = (CORE_SERVICES - {"postgres"}) | {"document-service", "rag-service"}
+
+
+def test_hub_overlay_names_every_custom_image_in_one_repository():
+    hub = HUB["services"]
+    assert set(hub) == CUSTOM_IMAGES | {"knowledge-seed"}
+    for name in CUSTOM_IMAGES - {"frontend"}:
+        # one private repository, service in the tag, immutable commit tag: <repo>:<service>-<commit>
+        assert re.fullmatch(
+            rf"\$\{{DOCKERHUB_REPO:\?[^}}]*\}}:{name}-\$\{{IMAGE_TAG:\?[^}}]*\}}", hub[name]["image"]
+        ), name
+        assert hub[name]["pull_policy"] == "missing"
+
+
+def test_hub_frontend_has_core_and_ai_variants():
+    image = HUB["services"]["frontend"]["image"]
+    assert ":frontend${FRONTEND_VARIANT:-}-${IMAGE_TAG" in image
+    base_args = BASE["services"]["frontend"]["build"]["args"]
+    assert set(base_args) == {"VITE_ENABLE_AI_FEATURES"}  # public UI flag only; never a secret
+    assert set(PROD["services"]["frontend"]["build"]["args"]) == {"VITE_API_URL", "VITE_ENABLE_AI_FEATURES"}
+
+
+def test_hub_seed_job_reuses_document_image_without_building():
+    seed = HUB["services"]["knowledge-seed"]
+    assert seed["build"] == {"__tag__": "reset", "value": "null"}  # !reset null: no build section
+    assert seed["image"] == HUB["services"]["document-service"]["image"]
+
+
+def test_no_build_args_or_labels_carry_secrets():
+    for source in (BASE, PROD, HUB):
+        for name, svc in source["services"].items():
+            build = svc.get("build") if isinstance(svc.get("build"), dict) else {}
+            for key in list(build.get("args") or {}) + list(build.get("labels") or {}):
+                assert not any(w in key.upper() for w in ("PASSWORD", "SECRET", "TOKEN", "KEY")), (name, key)
+
+
+def test_official_images_are_not_republished():
+    assert "postgres" not in HUB["services"] and "knowledge-db" not in HUB["services"]

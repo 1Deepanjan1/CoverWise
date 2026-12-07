@@ -1,3 +1,10 @@
+# The frontend image is built from frontend/ only. No secrets belong in a Vite build: every VITE_* value is
+# public in the browser bundle.
 node_modules
 dist
+coverage
 .env
+.env.*
+*.pem
+*.key
+.npmrc

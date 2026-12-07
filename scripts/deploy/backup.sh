@@ -41,6 +41,7 @@ for vol in "${FILE_VOLUMES[@]}"; do
 done
 
 git rev-parse HEAD > "$DEST/release.txt" 2>/dev/null || cat .release 2>/dev/null > "$DEST/release.txt" || true
+if hub_mode; then echo "images $DOCKERHUB_REPO:<service>-$(env_get IMAGE_TAG)" >> "$DEST/release.txt"; fi
 (cd "$DEST" && sha256sum ./* > SHA256SUMS)
 echo "Backup written to $DEST"
 

@@ -4,6 +4,8 @@
 #   .\scripts\deploy\push-to-vm.ps1 -VmHost 203.0.113.10 -User azureuser -KeyPath ~\.ssh\coverwise -Bootstrap -Domain coverwise.example.com -Email you@example.com
 #   .\scripts\deploy\push-to-vm.ps1 -VmHost 203.0.113.10 -User azureuser -KeyPath ~\.ssh\coverwise          # later updates
 #   add -WithAI to -Bootstrap to also start the optional AI services (later: ssh in, bash scripts/deploy/ai-profile.sh on)
+#   -ShipOnly: unpack the release and switch /opt/coverwise/app to it without deploying (for the Docker Hub flow:
+#   then ssh in and run publish-images.sh and deploy.sh with IMAGE_SOURCE=hub)
 #
 # Packs `git archive <Ref>`: committed files only, so .env, data\, logs\ and uncommitted edits are never shipped.
 # On the VM each release is unpacked into /opt/coverwise/releases/<time>-<sha>, the existing .env is carried over,
@@ -18,12 +20,14 @@ param(
     [string]$Domain = "",
     [string]$Email = "",
     [switch]$WithAI,
+    [switch]$ShipOnly,
     [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path "$PSScriptRoot\..\.."
 Set-Location $Root
 
+if ($Bootstrap -and $ShipOnly) { throw "-ShipOnly cannot be combined with -Bootstrap" }
 if ($Bootstrap -and -not $Domain) { throw "-Bootstrap needs -Domain (DNS name or the VM's public IP)" }
 if ($Domain -and $Domain -notmatch '^[A-Za-z0-9.-]+$') { throw "invalid -Domain" }
 if ($Email -and $Email -notmatch '^[^\s@''"]+@[^\s@''"]+$') { throw "invalid -Email" }
@@ -42,7 +46,9 @@ $sshArgs = @("-o", "StrictHostKeyChecking=accept-new")
 if ($KeyPath) { $sshArgs += @("-i", (Resolve-Path $KeyPath).Path) }
 $target = "$User@$VmHost"
 
-$deploy = if ($Bootstrap) {
+$deploy = if ($ShipOnly) {
+    "echo 'Shipped only (no deploy). Next: bash scripts/deploy/publish-images.sh --dry-run'"
+} elseif ($Bootstrap) {
     $tls = if ($Email) { "--email '$Email'" } else { "--no-tls" }
     $ai = if ($WithAI) { " --with-ai" } else { "" }
     "sudo bash scripts/deploy/bootstrap-vm.sh --domain '$Domain' $tls$ai"

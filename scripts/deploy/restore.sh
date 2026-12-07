@@ -65,5 +65,5 @@ done
 
 say "Starting"
 C up -d --no-build
-wait_healthy 240 || die "stack did not become healthy after restore"
+wait_healthy "${HEALTH_TIMEOUT:-240}" || die "stack did not become healthy after restore"
 smoke || die "smoke test failed after restore"

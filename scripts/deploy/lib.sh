@@ -27,15 +27,51 @@ if ai_enabled; then
 fi
 is_ai_service() { [[ " ${AI_SERVICES[*]} " == *" $1 "* ]]; }
 
+say() { printf '\n== %s\n' "$*"; }
+die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+# .env helpers (values here are plain NAME=value lines written by generate-env.sh / this kit)
+env_get() { [[ -f .env ]] || return 0; sed -n "s/^$1=//p" .env | tail -n1 | sed -e 's/[[:space:]]#.*$//' -e "s/^[\"']//" -e "s/[\"']$//"; }
+env_set() {  # env_set NAME VALUE: replace the line or append it; keeps mode 600
+  if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
+  chmod 600 .env
+}
+release_sha() {  # commit of this release: .release (written by push-to-vm.ps1) or git
+  local sha
+  sha="$(cat .release 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || true)"
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || die "cannot tell this release's commit (.release missing): pass IMAGE_TAG=<git sha>"
+  echo "$sha"
+}
+valid_repo() { [[ "$1" =~ ^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ ]]; }
+valid_tag() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$ ]]; }
+
+# Where images come from: "build" (default: built on this VM) or "hub" (pulled from Docker Hub; images published
+# by publish-images.sh). Set IMAGE_SOURCE=hub for the first pull-based deploy; deploy.sh then records it in .env.
+IMAGE_SOURCE="${IMAGE_SOURCE:-$(env_get IMAGE_SOURCE)}"
+IMAGE_SOURCE="${IMAGE_SOURCE:-build}"
+[[ "$IMAGE_SOURCE" == build || "$IMAGE_SOURCE" == hub ]] || die "IMAGE_SOURCE must be build or hub"
+hub_mode() { [[ "$IMAGE_SOURCE" == hub ]]; }
+DOCKERHUB_REPO="${DOCKERHUB_REPO:-$(env_get DOCKERHUB_REPO)}"
+# Frontend image variant follows COVERWISE_AI (frontend-<tag> or frontend-ai-<tag>).
+if [[ "$(env_get COVERWISE_AI)" == "true" ]]; then FRONTEND_VARIANT="-ai"; else FRONTEND_VARIANT=""; fi
+COMPOSE_FILES=(-f docker-compose.yml -f scripts/deploy/docker-compose.prod.yml)
+if hub_mode; then
+  valid_repo "$DOCKERHUB_REPO" || die "set DOCKERHUB_REPO=<dockerhub-user>/<repository> (in .env or the environment)"
+  COMPOSE_FILES+=(-f scripts/deploy/docker-compose.hub.yml)
+fi
+
 SUDO=""
 if ! docker info >/dev/null 2>&1; then SUDO="sudo"; fi
 D() { $SUDO docker "$@"; }
-C() {
-  $SUDO docker compose -p "$PROJECT" -f docker-compose.yml -f scripts/deploy/docker-compose.prod.yml \
-    "${PROFILE_ARGS[@]}" "$@"
+C() {  # passes the image variables explicitly, so they survive sudo
+  local vars=("FRONTEND_VARIANT=$FRONTEND_VARIANT")
+  [[ -n "$DOCKERHUB_REPO" ]] && vars+=("DOCKERHUB_REPO=$DOCKERHUB_REPO")
+  if hub_mode; then  # the tag only matters for pull/up; ps/exec/logs work with whatever is recorded (or "none")
+    local tag="${IMAGE_TAG:-$(env_get IMAGE_TAG)}"
+    vars+=("IMAGE_TAG=${tag:-none}")
+  fi
+  $SUDO env "${vars[@]}" docker compose -p "$PROJECT" "${COMPOSE_FILES[@]}" "${PROFILE_ARGS[@]}" "$@"
 }
-say() { printf '\n== %s\n' "$*"; }
-die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 require_env() {
   [[ -f .env ]] || die ".env missing: run scripts/deploy/generate-env.sh --domain <host> first"
@@ -58,14 +94,18 @@ wait_healthy() {  # gateway /health/services reports every core service ok
   return 1
 }
 
+status_of() { curl -sS -o /dev/null -w '%{http_code}' "$@" 2>/dev/null || true; }
+
 smoke() {  # public pages and API through Nginx, as a visitor would see them
-  local base="${1:-http://127.0.0.1}"
-  curl -fsS -o /dev/null "$base/" || return 1
-  curl -fsS "$base/api/catalog/plans?category=health" | grep -q '"name"' || return 1
-  curl -fsS -o /dev/null -w '%{http_code}' "$base/api/policies" | grep -q 401 || return 1  # auth enforced
+  # (no `curl -f | grep -q` pipelines: with pipefail a 401 or an early grep exit would fail the check)
+  local base="${1:-http://127.0.0.1}" body
+  [[ "$(status_of "$base/")" == 200 ]] || { echo "smoke: / is not 200" >&2; return 1; }
+  body="$(curl -sS "$base/api/catalog/plans?category=health" 2>/dev/null || true)"
+  [[ "$body" == *'"name"'* ]] || { echo "smoke: catalog returned no plans" >&2; return 1; }
+  [[ "$(status_of "$base/api/policies")" == 401 ]] || { echo "smoke: /api/policies is not 401" >&2; return 1; }
   if ai_enabled; then  # AI routes exist (401 without a token, not 404) and still require a login
-    curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/api/assistant/chat" | grep -q 401 || return 1
-    curl -sS -o /dev/null -w '%{http_code}' "$base/api/documents" | grep -q 401 || return 1
+    [[ "$(status_of -X POST "$base/api/assistant/chat")" == 401 ]] || { echo "smoke: assistant not 401" >&2; return 1; }
+    [[ "$(status_of "$base/api/documents")" == 401 ]] || { echo "smoke: documents not 401" >&2; return 1; }
   fi
   echo "smoke ok: $base"
 }

@@ -200,3 +200,21 @@ Full plan, gates and costs: [docs/implementation-plan-next-features.md](docs/imp
 - [ ] Open from Step 1: start the `ai` profile on a Docker host or VM and measure its memory. Needs gate G4 for a VM.
 
 **Gates still needing your approval:** G2 (Azure OpenAI resource), G3 (paid runs), G4 (VM and deploy), plus any push to GitHub.
+
+## Docker Hub + Azure VM exercise (2026-12-07): local preparation
+AI feature development (Steps 2–5) is paused for the trainer's Docker exercise. Plan: [docs/docker-hub-vm-deployment-plan.md](docs/docker-hub-vm-deployment-plan.md). Approved: one private Docker Hub repository and an 8 GB VM (Standard_B2ms, 64 GB SSD).
+- [x] `scripts/deploy/docker-compose.hub.yml`: `<repo>:<service>-<commit>`; frontend `frontend[-ai]-<commit>`; seed reuses the document image.
+- [x] Commit-based tags (no `latest`). `publish-images.sh` builds 13 images, scans them, refuses a public repository, requires `--confirm-private`, then pushes.
+- [x] `scan-images.sh` + `scan_image.py`: per-layer scan (deleted files included), config, build history, `.env` secret values. `.dockerignore` hardened.
+- [x] `deploy.sh` with `IMAGE_SOURCE=hub` (pull, verify, record tag); `rollback.sh [<commit>]`; `ai-profile.sh` keeps the commit; `push-to-vm.ps1 -ShipOnly`. `HEALTH_TIMEOUT` knob.
+- [x] Fixed `smoke()`: `pipefail` + `curl -f` would have failed every real deploy.
+- [x] Docs: deploy README (Docker Hub flow, rollback table), ARCHITECTURE §20.2, AGENT §19, HARNESS §11.
+- [ ] **User:** create the private Docker Hub repository and tokens; create the VM (`azure-create-vm.ps1 -Size Standard_B2ms -OsDiskGb 64`, then `-Execute` after checking the price).
+- [ ] **With approval:**
+  1. ship and bootstrap;
+  2. `publish-images.sh --dry-run`, then push;
+  3. `docker run` demo;
+  4. hub deploy with the AI profile;
+  5. live suite and evaluations through an SSH tunnel;
+  6. rollback and restore drills;
+  7. delete the VM.
