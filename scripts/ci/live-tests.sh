@@ -12,7 +12,9 @@
 #      PostgreSQL healthchecks only pass once first-start initialisation has finished;
 #   3. the live pytest suites (contract, authorisation, end-to-end journey with KYC, claim documents and the
 #      policy assistant);
-#   4. recovery: both databases and the document services restart cleanly and the files are still there.
+#   4. recovery: both databases and the document services restart cleanly and the files are still there, and an agent
+#      workflow paused at human review before the restarts resumes afterwards from its PostgreSQL checkpoint, with
+#      the customer's policy and claim unchanged (tests/e2e/test_agent_restart.py, two phases).
 # Always removes its own containers and volumes at the end (KEEP_STACK=1 keeps them for debugging).
 # Never touches the production project ("coverwise") and never pulls CoverWise images.
 set -euo pipefail
@@ -141,7 +143,14 @@ if ! GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests -q -rfE -p no:cache
 fi
 rm -f -- "$JUNIT"
 
-say "Recovery: restart both databases, then the document services"
+say "Recovery: pause an agent workflow at human review, then restart both databases and the services"
+export AGENT_RESTART_STATE
+AGENT_RESTART_STATE="$(mktemp "${TMPDIR:-/tmp}/coverwise-agent-restart.XXXXXX")"
+agent_phase() {  # agent_phase prepare|verify
+  AGENT_RESTART_PHASE="$1" GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests/e2e/test_agent_restart.py -q -rfEs -p no:cacheprovider \
+    || { rm -f -- "$AGENT_RESTART_STATE"; die "paused agent workflow check failed ($1)"; }
+}
+agent_phase prepare
 dc restart postgres knowledge-db
 wait_gateway_ok 60 || die "stack not healthy after the database restart"
 dc restart customer-service claims-service document-service rag-service agent-service
@@ -152,6 +161,9 @@ for pair in "${STORAGE[@]}"; do
   dc exec -T "${pair%%:*}" test -f "${pair#*:}/.persist-start" || die "files lost after restart: $pair"
 done
 check_storage restart
+say "Paused agent workflow after the restarts (checkpoint restored, core data unchanged, resume)"
+agent_phase verify
+rm -f -- "$AGENT_RESTART_STATE"
 
 echo
 echo "Live Docker Compose tests passed for $DOCKERHUB_REPO:*-$IMAGE_TAG"

@@ -277,4 +277,11 @@ Main step times on the free runner (run 48281542648):
   - two customers see only their own claims, live too.
 - **Read-only:** every downstream call in the flows is a GET except the wording search, and write or decision tools cannot be registered.
 
+**Paused workflow across a restart** (`tests/e2e/test_agent_restart.py`, two phases; skipped without `AGENT_RESTART_PHASE`):
+- `prepare` pauses a claim review at human review;
+- the stack restarts;
+- `verify` checks that the run is still waiting with the same evidence, its review task is open, and the policy and claim are unchanged. Then a person rejects the claim on the existing endpoint, and the resumed run records `REJECTED`.
+
+Natively (full stop/start of every process, SQLite checkpointer) this passed on 2026-12-09. `scripts/ci/live-tests.sh` runs it around the restarts of postgres, knowledge-db and the services, agent-service included (PostgreSQL checkpointer).
+
 **Not verified locally:** the PostgreSQL checkpointer, `knowledge-db-init` and the 14-image build. They run in the next GitHub Actions run (needs push approval).
