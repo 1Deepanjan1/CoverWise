@@ -293,4 +293,7 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
 - [ ] P4 Customer Support Agent (assistant integration, escalations).
 - [ ] P5 Multi-agent hardening, evaluations.
 - [ ] P6 (gated G2/G3) Azure OpenAI.
-- [ ] **With approval:** push P0 to `main`. CI then builds, scans and live-tests 14 images, including the PostgreSQL checkpointer and `knowledge-db-init`. With `CI_PUBLISH=true` it also publishes them.
+- [x] P0 pushed to `main` with approval (`7adc805`, `a31e10b`, `004a111` restart check, `34caa3c` fix).
+  - CI run 5 failed: a deadlock in PostgresSaver setup. The checkpointer is now built at startup.
+  - **CI run 6 (48299503962) is green:** 14 images built and scanned; live suites, PostgreSQL checkpointing, a paused workflow surviving restarts, human-in-the-loop resume, and the core app all pass.
+  - `CI_PUBLISH=false` (set by the user), so nothing was published.

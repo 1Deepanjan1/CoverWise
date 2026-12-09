@@ -284,7 +284,7 @@ Main step times on the free runner (run 48281542648):
 
 Natively (full stop/start of every process, SQLite checkpointer) this passed on 2026-12-09. `scripts/ci/live-tests.sh` runs it around the restarts of postgres, knowledge-db and the services, agent-service included (PostgreSQL checkpointer).
 
-**Not verified locally:** the PostgreSQL checkpointer, `knowledge-db-init` and the 14-image build. They run in the next GitHub Actions run (needs push approval).
+**Verified in CI only** (run 6, below): the PostgreSQL checkpointer, `knowledge-db-init` and the 14-image build.
 
 **CI run 5 (48296087871, `004a111`, 2026-12-09, `CI_PUBLISH=false`):**
 - Passed: the unit job; the build and layer/config/history scan of all 14 images.
@@ -295,3 +295,13 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
   - SQLite (native runs and unit tests) has no such wait, so it could not show up locally.
 - **Fix:** agent-service builds the checkpointer and graph at startup (the app factory's startup hook), before any request. `tests/test_startup.py` fails without the fix.
 - Also fixed: the "Containers not healthy" annotation listed one-shot jobs that had exited 0, because the empty Health column shifted the fields.
+
+**CI run 6 (48299503962, `34caa3c`, 2026-12-09, `CI_PUBLISH=false`): all green, publishing skipped.**
+- **Unit job:** passed. Its only annotations are the frontend fast-refresh lint warnings, which predate this work.
+- **Images:** registry preflight passed; all 14 images built, and their layers, config and history were scanned.
+- **Live Docker Compose tests:** passed in 69 s (run 4: 72 s). Together they show:
+  - **Init jobs:** `knowledge-db-init` and the other one-shot jobs exited 0.
+  - **Startup:** containers didn't restart, and no service had to wait for its database.
+  - **Live suites:** the full live suite passed, including the agent end-to-end tests with the PostgreSQL checkpointer.
+  - **Restart recovery:** a claim review paused at human review survived restarts of postgres, knowledge-db and the services (agent-service included). It was still waiting with the same evidence and an open review task, and the policy and claim were unchanged. It then resumed and recorded the person's `REJECTED` decision from the existing claims endpoint.
+- **Evidence:** taken from the step results and annotations. The job logs need a GitHub sign-in.
