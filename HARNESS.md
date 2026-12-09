@@ -212,3 +212,29 @@ Also fixed while testing: `smoke()` in `lib.sh` used `curl -f … | grep -q` und
 - **Volume ownership.** The document-service and rag-service images had no `/data/blobs` or `/data/ai-usage` directories. Docker therefore created those volumes owned by root, and uploads failed. The images also gave appuser uid 10001 but an arbitrary system gid. An image change does not fix volumes that already exist, hence the `storage-init` jobs.
 
 **First GitHub run (575cabf, run 47818384244): failed in the unit job.** The `claims-service` and `customer-service` suites failed because the runner had no Tesseract. The OCR layer then falls back to "no OCR" for every document, including PDFs with a text layer, and most claim and KYC checks end in manual review. Both images install `tesseract-ocr`, so the unit job now installs the same packages, and `unit-tests.sh` stops early with a clear message when Tesseract is missing. This was reproduced locally with `TESSERACT_CMD` pointing to a missing file, which gives the same failures. All other suites passed on the runner: Ruff, the other 9 pytest suites, the offline contract tests, ESLint (warnings only), Vitest and the build. The images job was skipped, so nothing was built or published.
+
+**Second GitHub run (6da6869, run 47819649150): 136 of 137 live tests passed; `test_cors_restricted` failed.** The unit job passed, and so did the registry preflight and the build and scan of all 13 images. In the live job:
+- containers: all started, with no restarts and no database waits;
+- storage: both storage-init jobs exited 0, and the ownership and write checks passed;
+- the knowledge seed succeeded.
+
+The cause of the CORS failure:
+- The CI `.env` comes from `generate-env.sh --domain localhost`. That writes the production-style `CORS_ORIGINS=https://localhost`, the site's own origin behind Nginx.
+- The CI stack is the base Compose file, which serves the frontend at `http://localhost:5173`, so the gateway rejected that origin's preflight (400, no `Access-Control-Allow-Origin`).
+
+Reproduced with the gateway app locally: `https://localhost` gives 400 and no header; the CI value gives 200 and `http://localhost:5173`; `http://evil.example` is rejected in both cases.
+
+The fix: `scripts/ci/docker-compose.ci.yml` sets the gateway's `CORS_ORIGINS` to the base stack's frontend origins, the same allow-list as `.env.example`. Compose `environment` overrides the `.env` value for the CI gateway only. Production (`generate-env.sh`, `docker-compose.prod.yml`) is unchanged, and the test is unchanged.
+
+**Sanitized failure annotations** (`scripts/ci/annotate.py`, tested in `tests/contract/test_ci_annotations.py`): GitHub step logs need a sign-in, so CI failures now also appear as error annotations on the public run page:
+- failing pytest tests, from JUnit XML, with file and test id;
+- `die` messages from `live-tests.sh` and the deploy kit (`lib.sh`, so publish/scan errors too);
+- unhealthy containers (states only, no log text);
+- Ruff findings (`--output-format github`).
+
+Every message is sanitized before it is shown:
+- `.env` secret values become `***`;
+- token-shaped strings become `***`: JWTs, Bearer tokens, Docker Hub/GitHub/AWS/OpenAI-style keys, private key blocks, URL credentials, and `NAME=value` / JSON pairs with secret-looking names;
+- each message becomes one line of at most 400 characters, encoded so it cannot start another workflow command.
+
+Outside GitHub Actions nothing changes.

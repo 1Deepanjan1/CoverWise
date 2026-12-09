@@ -95,6 +95,8 @@ Then on the VM:
 3. The live pytest suites pass: contract, authorisation, and the end-to-end journey with KYC, claim documents and the assistant.
 4. Both databases and the document services restart cleanly, and the files are still there.
 
+**Reading failures without signing in:** step logs on GitHub need a sign-in, so failures are also shown as error annotations on the run's summary page: failing tests, script errors and unhealthy containers. `scripts/ci/annotate.py` strips `.env` secret values and token-shaped strings from every annotation first. The CI gateway allows the CI frontend origin `http://localhost:5173` (`scripts/ci/docker-compose.ci.yml`). The VM keeps `CORS_ORIGINS=<scheme>://<domain>` from `generate-env.sh`.
+
 **One-time setup (you, in GitHub → Settings → Secrets and variables → Actions):**
 - Secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token, Read & Write, used only by the login step).
 - Variables: `DOCKERHUB_REPO=1deepanjan1/coverwise` (optional; that is the default) and `CI_PUBLISH=false` for the first verification run. Set `CI_PUBLISH=true` once that run is green.

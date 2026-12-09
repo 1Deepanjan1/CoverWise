@@ -25,7 +25,7 @@ SERVICE_DIRS=(services/auth-service services/customer-service services/catalog-s
   services/policy-service services/payment-service services/claims-service services/notification-service
   services/document-service services/rag-service api-gateway)
 OFFLINE_CONTRACT=(tests/contract/test_compose.py tests/contract/test_image_scan.py
-  tests/contract/test_ci_workflow.py tests/contract/test_publish_images.py)
+  tests/contract/test_ci_workflow.py tests/contract/test_publish_images.py tests/contract/test_ci_annotations.py)
 
 failed=()
 run() {  # run <name> <dir> <command...>
@@ -41,12 +41,30 @@ run() {  # run <name> <dir> <command...>
   fi
 }
 
-run "ruff" "$ROOT" "$PY" -m ruff check services api-gateway tests
-run "pytest services/common" "$ROOT/services/common" "$PY" -m pytest -q -p no:cacheprovider
+JUNIT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/coverwise-junit.XXXXXX")"
+trap 'rm -rf -- "$JUNIT_DIR"' EXIT
+pytest_suite() {  # pytest_suite <dir relative to ROOT> [pytest args...]: failing tests become sanitized annotations
+  local rel="$1" xml
+  shift
+  xml="$JUNIT_DIR/$(tr -c "A-Za-z0-9" _ <<< "$rel").xml"
+  "$PY" -m pytest -q -rfE -p no:cacheprovider --junitxml "$xml" "$@"
+  local rc=$?
+  if (( rc != 0 )); then
+    local prefix=""
+    [[ "$rel" != "." ]] && prefix="$rel/"
+    "$PY" "$ROOT/scripts/ci/annotate.py" --env-file "$ROOT/.env" junit "$xml" --path-prefix "$prefix" || true
+  fi
+  return "$rc"
+}
+
+RUFF_FORMAT=concise
+[[ "${GITHUB_ACTIONS:-}" == "true" ]] && RUFF_FORMAT=github   # file/line annotations, code only
+run "ruff" "$ROOT" "$PY" -m ruff check --output-format "$RUFF_FORMAT" services api-gateway tests
+run "pytest services/common" "$ROOT/services/common" pytest_suite services/common
 for dir in "${SERVICE_DIRS[@]}"; do
-  run "pytest $(basename "$dir")" "$ROOT/$dir" "$PY" -m pytest -q -p no:cacheprovider
+  run "pytest $(basename "$dir")" "$ROOT/$dir" pytest_suite "$dir"
 done
-run "contract tests (offline)" "$ROOT" "$PY" -m pytest -q -p no:cacheprovider "${OFFLINE_CONTRACT[@]}"
+run "contract tests (offline)" "$ROOT" pytest_suite . "${OFFLINE_CONTRACT[@]}"
 
 if [[ "${SKIP_FRONTEND:-0}" != "1" ]]; then
   run "npm ci" "$ROOT/frontend" npm ci --no-audit --no-fund

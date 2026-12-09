@@ -252,6 +252,7 @@ To do:
 - [ ] **User:** add the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets and the `CI_PUBLISH=false` variable in GitHub.
 - [ ] **With approval:**
   1. push to `main`, which triggers the verification run (nothing is published). Done on 2026-12-07: run 47818384244 failed in the unit job, because the runner had no Tesseract. Fixed locally: the unit job now installs `tesseract-ocr`;
+     Run 47819649150 (`6da6869`): 136 of 137 live tests passed. `test_cors_restricted` failed because the CI `.env` had the production-style `CORS_ORIGINS=https://localhost`. Fixed locally: the CI overlay allows `http://localhost:5173`, production is unchanged, and failures now also appear as sanitized annotations on the public run page;
   2. review the run;
   3. set `CI_PUBLISH=true` and start a new run to publish;
   4. deploy a CI-built tag on the VM by hand (`deploy.sh`).

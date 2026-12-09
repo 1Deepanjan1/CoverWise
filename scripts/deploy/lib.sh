@@ -28,7 +28,14 @@ fi
 is_ai_service() { [[ " ${AI_SERVICES[*]} " == *" $1 "* ]]; }
 
 say() { printf '\n== %s\n' "$*"; }
-die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf '\nERROR: %s\n' "$*" >&2
+  # In GitHub Actions only: the same message as a sanitized annotation on the public run page (scripts/ci/annotate.py)
+  if [[ "${GITHUB_ACTIONS:-}" == "true" && -f "$ROOT/scripts/ci/annotate.py" ]]; then
+    python3 "$ROOT/scripts/ci/annotate.py" --env-file "$ROOT/.env" error --title "$(basename "$0")" "$*" || true
+  fi
+  exit 1
+}
 
 # .env helpers (values here are plain NAME=value lines written by generate-env.sh / this kit)
 env_get() { [[ -f .env ]] || return 0; sed -n "s/^$1=//p" .env | tail -n1 | sed -e 's/[[:space:]]#.*$//' -e "s/^[\"']//" -e "s/[\"']$//"; }

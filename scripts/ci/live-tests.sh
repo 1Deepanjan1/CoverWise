@@ -20,7 +20,12 @@ cd "$(dirname "$0")/../.."
 
 PROJECT="${CI_PROJECT:-coverwise-ci}"
 PY="${PYTHON:-python}"
-die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+annotate() { "$PY" scripts/ci/annotate.py "$@" || true; }  # sanitized GitHub annotation; no-op outside Actions
+die() {
+  printf '\nERROR: %s\n' "$*" >&2
+  annotate error --title "Live Docker Compose tests" "$*"
+  exit 1
+}
 say() { printf '\n== %s\n' "$*"; }
 
 [[ "$PROJECT" != "coverwise" && "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "invalid CI project name: $PROJECT"
@@ -39,6 +44,13 @@ cleanup() {
     dc ps -a || true
     dc logs --no-color --tail 60 || true
     echo "::endgroup::"
+    # container states only (no log text) as annotations: readable on the public run page without a sign-in
+    local bad
+    bad="$(dc ps -a --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' 2>/dev/null \
+      | awk '($2 != "running" && !($2 == "exited" && $4 == "0")) || $3 == "unhealthy"' | head -n 10 || true)"
+    if [[ -n "$bad" ]]; then
+      annotate error --title "Containers not healthy" "$(tr '\n' ';' <<< "$bad")"
+    fi
   fi
   if [[ "${KEEP_STACK:-0}" == "1" ]]; then
     echo "KEEP_STACK=1: left project $PROJECT running"
@@ -121,7 +133,13 @@ waits="$(dc logs --no-color | grep -c 'database not ready' || true)"
 echo "  no restarts and no database waits"
 
 say "Live test suites (contract, authorisation, end-to-end incl. KYC, claim documents, assistant)"
-GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests -q -p no:cacheprovider
+JUNIT="$(mktemp "${TMPDIR:-/tmp}/coverwise-live-junit.XXXXXX")"
+if ! GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests -q -rfE -p no:cacheprovider --junitxml "$JUNIT"; then
+  annotate junit "$JUNIT" --title-prefix "Live test failed"
+  rm -f -- "$JUNIT"
+  die "live test suites failed (failing tests are annotated above)"
+fi
+rm -f -- "$JUNIT"
 
 say "Recovery: restart both databases, then the document services"
 dc restart postgres knowledge-db
