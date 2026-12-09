@@ -65,6 +65,8 @@ def _summary(values: dict) -> dict:
     return {
         "draft": values.get("draft"),
         "fraud_status": (values.get("fraud") or {}).get("status"),
+        "fraud_band": (values.get("fraud") or {}).get("band"),
+        "fraud_score": (values.get("fraud") or {}).get("score"),
         "findings": len(values.get("findings") or []),
         "agents": values.get("completed_agents") or [],
         "errors": sorted({e["code"] for e in values.get("errors") or []}),

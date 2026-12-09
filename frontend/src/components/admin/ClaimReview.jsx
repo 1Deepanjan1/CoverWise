@@ -5,13 +5,15 @@ import ClaimTimeline from '../ClaimTimeline.jsx';
 import StatusBadge from '../StatusBadge.jsx';
 import { Alert, Button, ErrorMessage, FormField, Modal } from '../ui.jsx';
 import ClaimDocumentsReview from './ClaimDocumentsReview.jsx';
+import FraudCheckPanel from './FraudCheckPanel.jsx';
 
 /**
  * Review dialog for one claim: start review, approve (amount required) or reject (remarks required).
  * Supporting documents (`documents` = useClaimDocuments state, `documentActions`) inform the reviewer
- * but never block or make the decision.
+ * but never block or make the decision. `fraudCheck` (useFraudCheck result, AI features only) is an advisory
+ * fraud-risk check with the same rule.
  */
-export default function ClaimReview({ claim, onReview, onClose, documents, documentActions }) {
+export default function ClaimReview({ claim, onReview, onClose, documents, documentActions, fraudCheck }) {
   const [amount, setAmount] = useState(String(claim.amount_claimed ?? ''));
   const [remarks, setRemarks] = useState('');
   const [errors, setErrors] = useState({});
@@ -60,6 +62,7 @@ export default function ClaimReview({ claim, onReview, onClose, documents, docum
         <p>Amount claimed: <strong>{formatCurrency(claim.amount_claimed)}</strong></p>
         <ClaimTimeline events={claim.events} />
         {documents && documentActions && <ClaimDocumentsReview state={documents} actions={documentActions} />}
+        {fraudCheck && <FraudCheckPanel check={fraudCheck} />}
         {(canStart || canDecide) ? (
           <>
             {canDecide && (

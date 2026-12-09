@@ -9,7 +9,10 @@
 
 Each agent is a compiled subgraph with its own plan -> act loop (tool calling): the planner proposes read-only tool
 calls, the executor authorises and runs them, and the loop continues until the planner has nothing left to do or the
-run's budget is used up. All agents read and write the same shared state (state.CaseState). Checkpoints are written
+run's budget is used up. The fraud_agent adds its own routing after the loop:
+    plan <-> act -> score -(scored?)-> explain -(HIGH band?)-> escalate -> finish
+(the score comes from claims-service's deterministic rules; explain never adds facts; escalate is advisory).
+All agents read and write the same shared state (state.CaseState). Checkpoints are written
 after every step, so a run that stops at human_review survives restarts and resumes where it left off.
 """
 
@@ -28,7 +31,7 @@ from sqlalchemy import select
 
 from coverwise_common.text import clean_text
 
-from . import agents, tools
+from . import agents, fraud, tools
 from .checkpoint import get_checkpointer
 from .database import database
 from .models import AgentStep, ReviewTask
@@ -136,11 +139,13 @@ def after_supervisor(state: CaseState) -> str:
 
 
 # ---------------------------------------------------------------- agent subgraphs (plan -> act loop)
-def build_agent(agent: str, finish: Callable[[CaseState], dict]):
+def _loop_nodes(agent: str, done: str):
+    """The plan -> act tool loop every agent shares. `done` is the node to go to when nothing is left to look up."""
+
     def plan_node(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
         exhausted = Budget(**state["budget"]).exhausted()
         if exhausted:
-            route = {"id": new_id(), "from": agent, "to": "finish", "reason": exhausted}
+            route = {"id": new_id(), "from": agent, "to": done, "reason": exhausted}
             return {
                 "pending_tool_calls": [],
                 "route": route,
@@ -150,7 +155,7 @@ def build_agent(agent: str, finish: Callable[[CaseState], dict]):
         reason = f"{len(calls)} tool call(s) planned" if calls else "nothing left to look up"
         return {
             "pending_tool_calls": calls,
-            "route": {"id": new_id(), "from": agent, "to": "act" if calls else "finish", "reason": reason},
+            "route": {"id": new_id(), "from": agent, "to": "act" if calls else done, "reason": reason},
         }
 
     def act_node(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
@@ -168,23 +173,93 @@ def build_agent(agent: str, finish: Callable[[CaseState], dict]):
             merged["evidence"].update(item)  # later calls in the same round can use earlier results
         return {"tool_results": results, "evidence": gathered, "pending_tool_calls": [], "budget": budget}
 
+    def after_plan(state: CaseState) -> str:
+        return "act" if state.get("pending_tool_calls") else done
+
+    return plan_node, act_node, after_plan
+
+
+def _finish_node(agent: str, finish: Callable[[CaseState], dict]) -> Node:
     def finish_node(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
         update = finish(state) or {}
         update["completed_agents"] = [agent]
         return update
 
-    def after_plan(state: CaseState) -> str:
-        return "act" if state.get("pending_tool_calls") else "finish"
+    return finish_node
 
+
+def build_agent(agent: str, finish: Callable[[CaseState], dict]):
+    plan_node, act_node, after_plan = _loop_nodes(agent, "finish")
     graph = StateGraph(CaseState, context_schema=AgentContext)
     graph.add_node("plan", audited("plan", agent)(plan_node))
     graph.add_node("act", audited("act", agent)(act_node))
-    graph.add_node("finish", audited("finish", agent)(finish_node))
+    graph.add_node("finish", audited("finish", agent)(_finish_node(agent, finish)))
     graph.add_edge(START, "plan")
     graph.add_conditional_edges("plan", after_plan, {"act": "act", "finish": "finish"})
     graph.add_edge("act", "plan")  # observe the results, then plan again
     graph.add_edge("finish", END)
     return graph.compile(name=agent)
+
+
+# ---------------------------------------------------------------- Fraud Detection Agent (P1)
+def _route(to: str, reason: str) -> dict:
+    route = {"id": new_id(), "from": FRAUD, "to": to, "reason": reason}
+    return {"route": route, "trace": [route]}
+
+
+def fraud_score(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Reads the deterministic score into the shared state and routes on it (no LLM)."""
+    result = fraud.score(state)
+    if result["status"] != "SCORED":
+        update = _route("finish", f"fraud score unavailable ({result.get('error') or 'no result'})")
+    else:
+        update = _route("explain", f"band {result['band']} (score {result['score']}): explain the signals")
+    return {"fraud": result, "findings": fraud.findings(result), **update}
+
+
+def after_score(state: CaseState) -> str:
+    return "explain" if (state.get("fraud") or {}).get("status") == "SCORED" else "finish"
+
+
+def fraud_explain(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    current = state["fraud"]
+    explained = {**current, "explanation": fraud.explain(current)}
+    high = current.get("band") == "HIGH"
+    update = (
+        _route("escalate", "HIGH band: flag for priority human review")
+        if high
+        else _route("finish", f"{current.get('band')} band: back to the case")
+    )
+    return {"fraud": explained, **update}
+
+
+def after_explain(state: CaseState) -> str:
+    return "escalate" if (state.get("fraud") or {}).get("band") == "HIGH" else "finish"
+
+
+def fraud_escalate(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Advisory escalation: priority flag on the review task. Nothing is changed in any other service."""
+    return {"fraud": fraud.escalation(state["fraud"]), **_route("finish", "priority review requested (advisory)")}
+
+
+def build_fraud_agent():
+    """plan <-> act (evidence) -> score -(band?)-> explain -(HIGH?)-> escalate -> finish."""
+    plan_node, act_node, after_plan = _loop_nodes(FRAUD, "score")
+    graph = StateGraph(CaseState, context_schema=AgentContext)
+    graph.add_node("plan", audited("plan", FRAUD)(plan_node))
+    graph.add_node("act", audited("act", FRAUD)(act_node))
+    graph.add_node("score", audited("score", FRAUD)(fraud_score))
+    graph.add_node("explain", audited("explain", FRAUD)(fraud_explain))
+    graph.add_node("escalate", audited("escalate", FRAUD)(fraud_escalate))
+    graph.add_node("finish", audited("finish", FRAUD)(_finish_node(FRAUD, _finish_fraud)))
+    graph.add_edge(START, "plan")
+    graph.add_conditional_edges("plan", after_plan, {"act": "act", "score": "score"})
+    graph.add_edge("act", "plan")
+    graph.add_conditional_edges("score", after_score, {"explain": "explain", "finish": "finish"})
+    graph.add_conditional_edges("explain", after_explain, {"escalate": "escalate", "finish": "finish"})
+    graph.add_edge("escalate", "finish")
+    graph.add_edge("finish", END)
+    return graph.compile(name=FRAUD)
 
 
 def _finish_kyc(state: CaseState) -> dict:
@@ -208,7 +283,7 @@ def _finish_claim(state: CaseState) -> dict:
 
 def _finish_fraud(state: CaseState) -> dict:
     route = {"id": new_id(), "from": FRAUD, "to": "assemble", "reason": "fraud screen complete; back to the case"}
-    return {"fraud": agents.fraud_screen(state), "route": route, "trace": [route]}
+    return {"route": route, "trace": [route]}
 
 
 def _finish_support(state: CaseState) -> dict:
@@ -338,7 +413,7 @@ def build_graph(checkpointer=None):
     graph.add_node("supervisor", audited("supervisor")(supervisor))
     graph.add_node(KYC, build_agent(KYC, _finish_kyc))
     graph.add_node(CLAIM, build_agent(CLAIM, _finish_claim))
-    graph.add_node(FRAUD, build_agent(FRAUD, _finish_fraud))
+    graph.add_node(FRAUD, build_fraud_agent())
     graph.add_node(SUPPORT, build_agent(SUPPORT, _finish_support))
     graph.add_node("assemble", audited("assemble")(assemble))
     graph.add_node("subject_missing", audited("subject_missing")(subject_missing))

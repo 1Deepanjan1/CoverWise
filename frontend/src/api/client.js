@@ -199,6 +199,17 @@ export const getClaim = (id) => request(`/claims/${encodeURIComponent(id)}`);
 export const adminListClaims = (status) => request('/claims/admin/all', { query: { status } });
 export const reviewClaim = (id, payload) => request(`/claims/${id}/review`, { method: 'POST', body: payload });
 
+// ---- multi-agent (LangGraph, advisory only; admin endpoints) ----
+export const startAgentCase = (kind, subjectId) =>
+  request('/agents/cases', { method: 'POST', body: { kind, subject_id: subjectId } });
+export const getAgentRun = (runId) => request(`/agents/runs/${encodeURIComponent(runId)}`);
+export const listAgentRuns = ({ kind, subjectId, status, limit } = {}) =>
+  request('/agents/runs', { query: { kind, subject_id: subjectId, status, limit } });
+export const resumeAgentRun = (runId, { agreed, note } = {}) =>
+  request(`/agents/runs/${encodeURIComponent(runId)}/resume`, { method: 'POST', body: { agreed, note } });
+export const listReviewTasks = ({ status, kind, band } = {}) =>
+  request('/agents/review-tasks', { query: { status, kind, band } });
+
 // ---- claim supporting documents ----
 const claimDocsPath = (claimId) => `/claims/${encodeURIComponent(claimId)}/documents`;
 /** Uploads one supporting document (multipart: file + doc_type). Resolves with the Document. */

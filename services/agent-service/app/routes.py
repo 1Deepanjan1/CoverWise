@@ -156,16 +156,24 @@ def resume_run(
     return _run_out(updated)
 
 
+def _risk_band(task: ReviewTask) -> str | None:
+    return ((task.advisory or {}).get("fraud") or {}).get("band")
+
+
 @router.get("/review-tasks")
 def review_tasks(
     status: Literal["OPEN", "RESOLVED"] = "OPEN",
     kind: str | None = None,
+    band: Literal["LOW", "MEDIUM", "HIGH"] | None = None,
     admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(database.session),
 ):
+    """Review queue. `band` filters by the advisory fraud band (e.g. the admin's "high fraud risk" filter)."""
     q = select(ReviewTask).where(ReviewTask.status == status)
     if kind:
         q = q.where(ReviewTask.kind == kind)
+    recent = db.scalars(q.order_by(ReviewTask.created_at.desc()).limit(200))
+    tasks = [t for t in recent if not band or _risk_band(t) == band]
     return [
         {
             "id": t.id,
@@ -177,9 +185,11 @@ def review_tasks(
             "advisory": t.advisory,
             "agreed": t.agreed,
             "observed_outcome": t.observed_outcome,
+            "risk_band": _risk_band(t),
+            "priority": (t.advisory or {}).get("priority") or "NORMAL",
             "created_at": t.created_at.isoformat() if t.created_at else None,
         }
-        for t in db.scalars(q.order_by(ReviewTask.created_at.desc()).limit(200))
+        for t in tasks
     ]
 
 

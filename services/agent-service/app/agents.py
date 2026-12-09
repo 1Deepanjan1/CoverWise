@@ -1,9 +1,9 @@
 """The four CoverWise agents: what each one plans (tool calls) and what it contributes to the shared state.
 
-P0 (foundations) scope: every agent runs a real plan -> tool call -> observe loop over its allow-listed, read-only
-tools and writes cited evidence to the shared state. The decision logic that turns evidence into advice arrives in
-later phases (P1 fraud scorer, P2 KYC note, P3 claim recommendation, P4 support answers); until then the drafts are
-evidence summaries and say so. Nothing here can change a claim, a KYC record, a policy or a payment.
+Every agent runs a plan -> tool call -> observe loop over its allow-listed, read-only tools and writes cited evidence
+to the shared state. P1 adds the Fraud agent's deterministic score, explanation and escalation (app/fraud.py); the KYC
+note (P2), claim recommendation (P3) and support answers (P4) follow, and until then those drafts are evidence
+summaries and say so. Nothing here can change a claim, a KYC record, a policy or a payment.
 
 Planners are deterministic (no LLM): with AI_PROVIDER=fake, and later as the guard rail around a model-driven planner,
 each step is (tool, arguments derived from evidence, reason). Arguments come only from the case subject and
@@ -18,7 +18,8 @@ from .state import CaseKind, ToolCall, new_id
 from .tools import CLAIM, FRAUD, KYC, SUPPORT
 
 ADVISORY_NOTE = "AI suggestion for a person to review. It does not approve, reject or verify anything."
-P0_NOTE = "Foundations release: the agent gathers and cites evidence; recommendations arrive in later phases."
+P0_NOTE = "Claim and KYC recommendations arrive in later phases; this draft summarises the cited evidence."
+FRAUD_NOTE = "Fraud indicators are advisory: they never approve, reject or delay a claim and customers never see them."
 
 
 def evidence(state: dict, source: str):
@@ -104,14 +105,9 @@ PLAYBOOKS: dict[str, list[Step]] = {
     FRAUD: [
         Step("claim_review_bundle", lambda s: {"claim_id": _subject_id(s)}, "Read the claim and its document findings"),
         Step(
-            "customer_kyc_status",
-            lambda s: _needs(_claim(s).get("user_id"), user_id=_claim(s).get("user_id")),
-            "Identity signal: KYC status",
-        ),
-        Step(
-            "policy_details",
-            lambda s: _needs(_claim(s).get("policy_id"), policy_id=_claim(s).get("policy_id")),
-            "Timing signals need the policy dates",
+            "fraud_signals",
+            lambda s: _needs(_claim(s).get("id"), claim_id=_claim(s).get("id")),
+            "Get the deterministic fraud-risk score for the claim (documents, timing, history, amounts, identity)",
         ),
     ],
 }
@@ -264,20 +260,6 @@ def claim_findings(state: dict) -> list[dict]:
     return out
 
 
-def fraud_screen(state: dict) -> dict:
-    """P0: the Fraud agent gathers the scorer's inputs; the deterministic, explainable scorer arrives in P1."""
-    inputs = {src: evidence_key(state, src) for src in ("claim_review_bundle", "customer_kyc_status", "policy_details")}
-    return {
-        "status": "NOT_SCORED",
-        "score": None,
-        "band": None,
-        "signals": [],
-        "inputs": inputs,
-        "note": "The explainable fraud scorer arrives in P1. A score is advisory and never rejects a claim.",
-        "advisory": True,
-    }
-
-
 def _money(value) -> str:
     return f"₹{value:,.0f}" if isinstance(value, int | float) else "unknown"
 
@@ -335,6 +317,20 @@ def draft(state: dict) -> dict:
                     "evidence": evidence_key(state, "kyc_submission_summary"),
                 }
             )
+    fraud = state.get("fraud") or {}
+    if fraud.get("status") == "SCORED":
+        points.append(
+            {
+                "text": f"Fraud risk (advisory): {fraud['band']}, score {fraud['score']} of "
+                f"{fraud.get('max_score', 100)}, {len(fraud.get('signals') or [])} signal(s)"
+                + (" - flagged for priority review." if fraud.get("escalated") else "."),
+                "evidence": fraud.get("evidence"),
+            }
+        )
+        key = fraud.get("evidence")
+        points += [{"text": f"{s['title']}: {s['reason']}", "evidence": key} for s in fraud["signals"]]
+    elif fraud.get("status") == "UNAVAILABLE":
+        points.append({"text": "Fraud risk score unavailable; review manually.", "evidence": None})
     kyc = evidence(state, "customer_kyc_status")
     if kyc:
         points.append(
@@ -350,7 +346,16 @@ def draft(state: dict) -> dict:
         "recommendation": None,
         "points": points,
         "findings": len(state.get("findings") or []),
-        "fraud": (state.get("fraud") or {}).get("status"),
+        "fraud": {
+            "status": fraud.get("status"),
+            "band": fraud.get("band"),
+            "score": fraud.get("score"),
+            "escalated": bool(fraud.get("escalated")),
+        }
+        if fraud
+        else None,
+        "priority": fraud.get("priority") or "NORMAL",
+        "next_steps": list(fraud.get("recommended_actions") or []),
         "unavailable": failed,
-        "notes": [ADVISORY_NOTE, P0_NOTE],
+        "notes": [ADVISORY_NOTE] + ([FRAUD_NOTE] if fraud else []) + [P0_NOTE],
     }

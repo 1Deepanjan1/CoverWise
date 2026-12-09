@@ -215,6 +215,10 @@ class ToolRegistry:
 
 
 KYC, FRAUD, CLAIM, SUPPORT = "kyc_agent", "fraud_agent", "claim_agent", "support_agent"
+FRAUD_FIELDS = (
+    "claim_id", "claim_number", "claim_status", "score", "max_score", "band", "signals", "checks", "categories",
+    "unavailable", "recommended_actions", "weights_version", "bands", "advisory", "disclaimer",
+)  # fmt: skip
 REGISTRY_AGENTS = (KYC, FRAUD, CLAIM, SUPPORT)
 
 REGISTRY = ToolRegistry(
@@ -248,6 +252,18 @@ REGISTRY = ToolRegistry(
             "/internal/claims/{claim_id}/review-bundle",
             ClaimArgs,
             bound_args=("claim_id",),
+        ),
+        Tool(
+            "fraud_signals",
+            "Deterministic, advisory fraud-risk score for a claim: band, points per signal, reasons, evidence and "
+            "suggested checks. Computed by claims-service rules; never shown to customers.",
+            frozenset({FRAUD}),
+            "admin",
+            "claims",
+            "/internal/claims/{claim_id}/fraud-signals",
+            ClaimArgs,
+            bound_args=("claim_id",),
+            project=_pick(FRAUD_FIELDS),
         ),
         Tool(
             "policy_details",

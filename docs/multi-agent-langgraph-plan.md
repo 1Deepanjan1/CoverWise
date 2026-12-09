@@ -1,6 +1,6 @@
 # CoverWise: multi-agent AI with LangGraph (implementation plan)
 
-*Drafted 2026-12-09 on `feature/enterprise-ai` (`main` = `555c03c`, CI/CD green, `CI_PUBLISH=true`). **Approved 2026-12-09. P0 implemented (local commit); P1+ not started.** See ARCHITECTURE §21 for what was built.
+*Drafted 2026-12-09 on `feature/enterprise-ai` (`main` = `555c03c`, CI/CD green, `CI_PUBLISH=true`). **Approved 2026-12-09. P0 on `main` (CI run 6 green). P1 Fraud Detection Agent implemented (local commit, not pushed); P2+ not started.** See ARCHITECTURE §21 for what was built.
 
 **P0 deviations from this plan:**
 - The `coverwise_agent` database lives in the AI profile's knowledge-db, not the main PostgreSQL. The idempotent `knowledge-db-init` job covers existing volumes.

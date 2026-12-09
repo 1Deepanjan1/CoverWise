@@ -6,5 +6,10 @@ def get_policy(policy_id: int, request_id: str | None = None) -> dict:
     return call_service("GET", "policy", f"/internal/policies/{policy_id}", request_id=request_id)
 
 
+def get_kyc_signals(user_id: int, request_id: str | None = None) -> dict:
+    """Identity counts for the fraud scorer (customer-service; status and counts only, no document data)."""
+    return call_service("GET", "customer", f"/internal/customers/{user_id}/kyc-signals", request_id=request_id)
+
+
 def notify(*args, **kwargs) -> None:
     _notify(*args, **kwargs)

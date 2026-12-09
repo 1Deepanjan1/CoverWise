@@ -198,3 +198,4 @@ No new paid services.
 - **State:** plain JSON only in `CaseState`, and every list item gets an `id` (dedup reducer). Never put tokens, secrets or raw document text in state; tokens go in the run-time `context`.
 - **Admin graphs must end in `human_review`** (interrupt). Customer views expose `reply` only.
 - **Settings:** keep `AI_PROVIDER=fake` as the default, LangSmith tracing off, and admin runs on demand.
+- **Fraud scoring (P1) is deterministic** and lives in `claims-service/app/fraud.py` (`WEIGHTS_VERSION`). The agent copies the score; models only explain it, through `coverwise_ai` grounding with a template fallback. Changing a weight means updating ARCHITECTURE §21.5, `tests/test_fraud.py` and re-running `tests/fraud_eval.py` (gate: HIGH recall >= 0.9, normal claims at MEDIUM or above <= 10%). Never use protected attributes, never let a score change a claim's status, and never show fraud data to customers.

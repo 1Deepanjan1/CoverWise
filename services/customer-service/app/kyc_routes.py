@@ -444,6 +444,44 @@ def internal_kyc_status(user_id: int, db: Session = Depends(database.session)):
     }
 
 
+@internal.get("/{user_id}/kyc-signals")
+def internal_kyc_signals(user_id: int, db: Session = Depends(database.session)):
+    """Identity inputs for the claims fraud scorer: status and counts only.
+
+    Never says which other accounts share a document or ID number (only how many), and returns no document data,
+    names, numbers or hashes.
+    """
+    subs = _submissions(db, user_id)
+    latest = subs[-1] if subs else None
+    hashes = {s.id_number_hash for s in subs if s.id_number_hash}
+    files = {s.sha256 for s in subs}
+
+    def other_accounts(column, values) -> int:
+        if not values:
+            return 0
+        rows = db.scalars(
+            select(KycSubmission.user_id)
+            .where(column.in_(values), KycSubmission.user_id != user_id)
+            .where((KycSubmission.review_decision.is_(None)) | (KycSubmission.review_decision != "REJECTED"))
+            .distinct()
+        )
+        return len(list(rows))
+
+    status = kyc_checks.overall_status(
+        latest.verification_status if latest else None, latest and latest.review_decision
+    )
+    return {
+        "user_id": user_id,
+        "status": status,
+        "verified": status == "VERIFIED",
+        "submissions": len(subs),
+        "rejected": sum(1 for s in subs if s.review_decision == "REJECTED"),
+        "id_shared_with_accounts": other_accounts(KycSubmission.id_number_hash, hashes),
+        "file_shared_with_accounts": other_accounts(KycSubmission.sha256, files),
+        "latest_finding_codes": sorted({f.get("code") for f in (latest.findings or [])} if latest else set()),
+    }
+
+
 # Fields an advisory agent may see from the automatic checks. Names, dates of birth and the (masked) ID number stay
 # out: the findings already say whether they matched the profile.
 AGENT_FIELDS = ("expiry_date", "other_id_types")

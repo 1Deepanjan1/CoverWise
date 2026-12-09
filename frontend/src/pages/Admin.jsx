@@ -10,6 +10,7 @@ import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components
 import { useAdminKyc } from '../hooks/useAdminKyc.js';
 import { useAsync } from '../hooks/useAsync.js';
 import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
+import { useFraudCheck } from '../hooks/useFraudCheck.js';
 import { aiFeaturesEnabled } from '../utils/features.js';
 import { formatCurrency } from '../utils/format.js';
 import { KYC_FILTERS, KYC_SIMULATED_NOTICE } from '../utils/kyc.js';
@@ -24,7 +25,16 @@ const TABS = [
   ['knowledge', 'Knowledge base'],
 ].filter(([id]) => id !== 'knowledge' || aiFeaturesEnabled());
 const INDEXING = ['QUEUED', 'PROCESSING'];
-const CLAIM_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'];
+const HIGH_RISK = 'HIGH_RISK'; // claims whose open advisory review has a HIGH fraud band (AI features only)
+const CLAIM_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'].concat(aiFeaturesEnabled() ? [HIGH_RISK] : []);
+const filterLabel = (s) => (s === HIGH_RISK ? 'High fraud risk (AI)' : s ? s.replace('_', ' ').toLowerCase() : 'All statuses');
+
+async function loadClaims(filter) {
+  if (filter !== HIGH_RISK) return api.adminListClaims(filter);
+  const [claims, tasks] = await Promise.all([api.adminListClaims(''), api.listReviewTasks({ status: 'OPEN', band: 'HIGH' })]);
+  const flagged = new Set(tasks.filter((t) => t.subject_type === 'claim').map((t) => t.subject_id));
+  return claims.filter((c) => flagged.has(c.id));
+}
 
 function Stat({ label, value, sub }) {
   return (
@@ -43,7 +53,7 @@ export default function Admin() {
   const kyc = useAdminKyc(kycOpened);
   const plans = useAsync(api.adminListPlans, []);
   const providers = useAsync(api.getProviders, []);
-  const claims = useAsync(() => api.adminListClaims(claimFilter), [claimFilter]);
+  const claims = useAsync(() => loadClaims(claimFilter), [claimFilter]);
   const policies = useAsync(api.adminListPolicies, []);
   const payments = useAsync(api.adminListPayments, []);
   const users = useAsync(api.listUsers, []);
@@ -61,6 +71,7 @@ export default function Admin() {
   const [editing, setEditing] = useState(null); // null | 'new' | plan
   const [reviewing, setReviewing] = useState(null);
   const reviewDocs = useClaimDocuments(reviewing?.id);
+  const fraudCheck = useFraudCheck(reviewing?.id, { enabled: aiFeaturesEnabled() });
   const [busyId, setBusyId] = useState(null);
   const [actionError, setActionError] = useState(null);
 
@@ -191,7 +202,7 @@ export default function Admin() {
               <div className="field" style={{ minWidth: 200 }}>
                 <label htmlFor="claim-filter">Status</label>
                 <select id="claim-filter" value={claimFilter} onChange={(e) => setClaimFilter(e.target.value)}>
-                  {CLAIM_FILTERS.map((s) => <option key={s} value={s}>{s ? s.replace('_', ' ').toLowerCase() : 'All statuses'}</option>)}
+                  {CLAIM_FILTERS.map((s) => <option key={s} value={s}>{filterLabel(s)}</option>)}
                 </select>
               </div>
             </div>
@@ -250,7 +261,7 @@ export default function Admin() {
 
       {editing && <PlanEditor plan={editing === 'new' ? null : editing} providers={providers.data || []} onSave={savePlan} onClose={() => setEditing(null)} />}
       {kyc.selectedId && <KycReview state={kyc.detail} actions={kyc.actions} onClose={kyc.close} />}
-      {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} documents={reviewDocs} documentActions={documentActions} />}
+      {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} documents={reviewDocs} documentActions={documentActions} fraudCheck={aiFeaturesEnabled() ? fraudCheck : undefined} />}
     </div>
   );
 }

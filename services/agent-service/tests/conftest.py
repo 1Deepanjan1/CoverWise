@@ -84,6 +84,7 @@ class FakeServices:
                 "nominee_name": None,
             },
         }
+        self.fraud: dict[int, dict] = {}  # per-test overrides of the scorer's result
         self.kyc = {
             31: {
                 "id": 31,
@@ -94,6 +95,60 @@ class FakeServices:
                 "findings": [{"code": "NAME_MISMATCH", "severity": "flag", "message": "Name differs from profile."}],
             },
         }
+
+    def fraud_result(self, claim_id):
+        """What claims-service's deterministic scorer returns (shape of app/fraud.py's assess)."""
+        if claim_id in self.fraud:
+            if isinstance(self.fraud[claim_id], Exception):
+                raise self.fraud[claim_id]
+            return self.fraud[claim_id]
+        signals = []
+        if claim_id == 11:
+            signals = [
+                {
+                    "code": "DUPLICATE_INVOICE_OTHER_CUSTOMER",
+                    "category": "documents",
+                    "title": "Same invoice number in another customer's claim",
+                    "points": 65,
+                    "severity": "high",
+                    "reason": "Invoice INV-77 on document #1 is also in another customer's claim (CLM-2611-ZZZZZZ).",
+                    "evidence": [{"type": "document", "ref": 1, "detail": "invoice #1"},
+                                 {"type": "claim", "ref": "CLM-2611-ZZZZZZ", "detail": "same invoice number"}],
+                    "next_step": "Confirm with the provider who the invoice was issued to before deciding.",
+                },
+                {
+                    "code": "CLAIM_EXCEEDS_BILLED",
+                    "category": "amounts",
+                    "title": "Claimed amount is higher than the bills",
+                    "points": 20,
+                    "severity": "medium",
+                    "reason": "The claim is for ₹45,000 but the bills total ₹38,000 (118% of the billed amount).",
+                    "evidence": [{"type": "document", "ref": 1, "detail": "billed ₹38,000"}],
+                    "next_step": "Ask for bills that cover the difference before settling more.",
+                },
+            ]  # fmt: skip
+        score = min(100, sum(x["points"] for x in signals))
+        band = "HIGH" if score >= 65 else "MEDIUM" if score >= 35 else "LOW"
+        return {
+            "claim_id": claim_id,
+            "claim_number": self.claims[claim_id]["claim_number"],
+            "claim_status": self.claims[claim_id]["status"],
+            "score": score,
+            "max_score": 100,
+            "band": band,
+            "signals": signals,
+            "checks": [{"code": f"CHECK_{i}", "category": "documents", "triggered": False, "available": True}
+                       for i in range(18)],
+            "categories": {"documents": 65 if signals else 0, "amounts": 20 if signals else 0},
+            "unavailable": [],
+            "recommended_actions": ["Verify every flagged item before deciding, and consider asking a second reviewer."]
+            + [x["next_step"] for x in signals]
+            + ["The score is advisory: decide on the evidence, not on the score."],
+            "weights_version": "fraud-v1",
+            "bands": {"HIGH": 65, "MEDIUM": 35, "LOW": 0},
+            "advisory": True,
+            "disclaimer": "Advisory risk indicators for a reviewer.",
+        }  # fmt: skip
 
     def bundle(self, claim_id):
         c = self.claims[claim_id]
@@ -129,6 +184,11 @@ class FakeServices:
                         "content": "30-day initial waiting period except accidents.",
                     }
                 ]
+            if parts[:2] == ["internal", "claims"] and parts[3] == "fraud-signals":
+                cid = int(parts[2])
+                if cid not in self.claims:
+                    raise ApiError(404, "Claim not found")
+                return self.fraud_result(cid)
             if parts[:2] == ["internal", "claims"] and parts[3] == "review-bundle":
                 cid = int(parts[2])
                 if cid not in self.claims:

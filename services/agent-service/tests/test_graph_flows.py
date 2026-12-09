@@ -33,32 +33,48 @@ def test_claim_review_collaborates_with_the_fraud_agent_and_waits_for_a_person(c
     assert [t["reason"] for t in state["trace"]] == [
         "claim_review cases go to the claim_agent",
         "hand-off: screen the claim for fraud signals before the draft",
+        "band HIGH (score 85): explain the signals",  # fraud subgraph: conditional routing on the band
+        "HIGH band: flag for priority human review",
+        "priority review requested (advisory)",
         "fraud screen complete; back to the case",
     ]
     assert state["completed_agents"] == ["claim_agent", "fraud_agent"]
     # tool calling: planned in rounds, each round using evidence from the previous one
     planned = [[c["tool"] for c in s["detail"]["planned"]] for s in run["steps"] if s["detail"].get("planned")]
-    assert planned == [["claim_review_bundle"], ["policy_details", "customer_kyc_status"], ["policy_wording_search"]]
+    assert planned == [
+        ["claim_review_bundle"],
+        ["policy_details", "customer_kyc_status"],
+        ["policy_wording_search"],
+        ["fraud_signals"],  # the fraud agent's own round: the bundle is already in the shared state
+    ]
     assert sorted(state["evidence"]) == [
         "claim_review_bundle:11",
         "customer_kyc_status:5",
+        "fraud_signals:11",
         "policy_details:21",
         "policy_wording_search:3",
     ]
     # shared state: the fraud agent reused the claim agent's evidence instead of fetching it again
     assert sum(1 for c in services.calls if c[2] == "/internal/claims/11/review-bundle") == 1
-    assert ("fraud_agent", "act", "ok") not in nodes(run)
-    assert state["fraud"]["status"] == "NOT_SCORED" and state["fraud"]["advisory"] is True
-    # advisory draft with evidence references, no recommendation yet (P1-P3)
+    fraud = state["fraud"]
+    assert (fraud["status"], fraud["band"], fraud["score"], fraud["escalated"]) == ("SCORED", "HIGH", 85, True)
+    assert fraud["advisory"] is True and fraud["explanation"]["explained_by"] == "template"
+    assert ("fraud_agent", "escalate", "ok") in nodes(run)
+    # advisory draft with evidence references; never a decision
     draft = state["draft"]
     assert draft["advisory"] is True and draft["recommendation"] is None
+    assert draft["fraud"]["band"] == "HIGH" and draft["priority"] == "HIGH" and draft["next_steps"]
     assert all(p["evidence"] in state["evidence"] for p in draft["points"])
-    assert {f["code"] for f in state["findings"]} == {"BILLED_LESS", "CLAIM_SUMMARY"}
+    assert {f["code"] for f in state["findings"]} == {
+        "BILLED_LESS", "CLAIM_SUMMARY", "DUPLICATE_INVOICE_OTHER_CUSTOMER", "CLAIM_EXCEEDS_BILLED",
+    }  # fmt: skip
     # no duplicated list items after the subgraph hand-offs
     assert len({r["call_id"] for r in state["tool_results"]}) == len(state["tool_results"])
     assert nodes(run)[-1] == ("", "human_review", "waiting")
     tasks = client.get("/agents/review-tasks", headers=ADMIN).json()
-    assert [(t["run_id"], t["status"]) for t in tasks] == [(run["id"], "OPEN")]
+    assert [(t["run_id"], t["status"], t["risk_band"], t["priority"]) for t in tasks] == [
+        (run["id"], "OPEN", "HIGH", "HIGH")
+    ]
 
 
 def test_resume_records_the_human_decision_and_agreement(client, services):
@@ -102,10 +118,11 @@ def test_kyc_and_fraud_cases_route_to_their_own_agents(client, services):
     assert sorted(kyc["state"]["evidence"]) == ["customer_kyc_status:5", "kyc_submission_summary:31"]
     fraud = start(client, "fraud_screen", 12)
     assert fraud["state"]["completed_agents"] == ["fraud_agent"] and fraud["status"] == "WAITING_REVIEW"
-    assert sorted(fraud["state"]["evidence"]) == [
-        "claim_review_bundle:12",
-        "customer_kyc_status:6",
-        "policy_details:22",
+    assert sorted(fraud["state"]["evidence"]) == ["claim_review_bundle:12", "fraud_signals:12"]
+    assert fraud["state"]["fraud"]["band"] == "LOW" and fraud["state"]["fraud"]["escalated"] is False
+    assert [t["reason"] for t in fraud["state"]["trace"]][-2:] == [
+        "LOW band: back to the case",
+        "fraud screen complete; back to the case",
     ]
 
 

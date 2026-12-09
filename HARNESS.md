@@ -305,3 +305,18 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
   - **Live suites:** the full live suite passed, including the agent end-to-end tests with the PostgreSQL checkpointer.
   - **Restart recovery:** a claim review paused at human review survived restarts of postgres, knowledge-db and the services (agent-service included). It was still waiting with the same evidence and an open review task, and the policy and claim were unchanged. It then resumed and recorded the person's `REJECTED` decision from the existing claims endpoint.
 - **Evidence:** taken from the step results and annotations. The job logs need a GitHub sign-in.
+
+## 14. Fraud Detection Agent (P1, 2026-12-09)
+| Check | Command | Result (2026-12-09) |
+|---|---|---|
+| Scorer unit tests (each signal, bands, cap, determinism, no protected attributes, no side effects) | `cd services\claims-service; ..\..\.venv\Scripts\python.exe -m pytest -q tests` | 100 passed (incl. 7 endpoint, 5 evaluation gate) |
+| Synthetic evaluation report | `.venv\Scripts\python.exe services\claims-service\tests\fraud_eval.py` | 32 scenarios; HIGH recall 1.00 (target >= 0.90); normal at MEDIUM+ 0.00 (target <= 0.10); expected signals 1.00; every signal explained |
+| KYC-signals endpoint | `cd services\customer-service; pytest -q tests` | passed (3 new) |
+| agent-service (fraud subgraph routing, grounding, fallback, authorization, no PII in checkpoints) | `cd servicesgent-service; pytest -q tests` | 62 passed |
+| Frontend (panel, hook, high-risk filter, no fraud wording in customer code) | `cd frontend; npx vitest run; npx eslint src` | 79 passed; 0 errors (11 older fast-refresh warnings) |
+| Full unit runner | `GITHUB_ACTIONS=true SKIP_FRONTEND=1 bash scripts/ci/unit-tests.sh` | all suites passed, 120 offline contract tests |
+| Live, native stack | `scripts\start.ps1 -NoFrontend`, then `pytest tests` | 166 passed, 2 skipped (restart phases) |
+
+- **Live fraud e2e** (`tests/e2e/test_agents.py`): two customers upload the same bill file; the admin's `fraud_screen` run is HIGH (`DUPLICATE_FILE_OTHER_CUSTOMER` +65), escalated, explained from the template, with no names in the assessment. The claim stays `SUBMITTED`, the case shows in `review-tasks?band=HIGH`, and the customer gets 404/403 on the run, the queue and the internal endpoint.
+- **Browser check:** admin claims queue -> "High fraud risk (AI)" lists the flagged claims; the review dialog shows the "Fraud risk check" panel (band, score, signals with evidence, next steps, advisory notice); no console errors.
+- **Evaluation caveat:** the scenarios were written with the weights. The first run found two misses (a customer reusing their own document plus one more 20-point signal scored 60) and a signal without evidence; the same-customer duplicate weight went 40 -> 45 and the no-documents signal now cites the claim. Perfect scores here show consistency with the documented rules, not real-world accuracy.
