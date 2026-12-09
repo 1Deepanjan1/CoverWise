@@ -238,3 +238,16 @@ Every message is sanitized before it is shown:
 - each message becomes one line of at most 400 characters, encoded so it cannot start another workflow command.
 
 Outside GitHub Actions nothing changes.
+
+**Third and fourth GitHub runs (2026-12-09): the CI/CD pipeline is complete.**
+
+| Run | Commit, trigger | Result |
+|---|---|---|
+| 48281542648 | `555c03c`, push to main | All green: unit job (Tesseract, Ruff, all pytest suites, offline contract tests, ESLint warnings only, Vitest, build); Docker Hub login; preflight; build and scan of all 13 images, no findings; live Compose tests (storage repair and writes, zero restarts and DB waits, knowledge seed, 137 live tests incl. `test_cors_restricted`, restart recovery). Publish skipped (`CI_PUBLISH=false`). About 9.5 min |
+| 48284676894 | `555c03c`, manual run with `CI_PUBLISH=true` | Green; 13 images published as `1deepanjan1/coverwise:<service>-555c03c`. Docker Hub shows 26 tags in total (user-verified) |
+
+Main step times on the free runner (run 48281542648):
+- disk clean-up: 92 s;
+- preflight: 17 s;
+- build and scan of 13 images: 228 s;
+- live Compose tests: 64 s.

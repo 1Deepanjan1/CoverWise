@@ -248,11 +248,17 @@ Done:
 - [x] Tests (HARNESS §12): workflow contract, publish-script functional tests, DB-readiness unit tests, compose/storage contract tests.
 - [x] Docs: deploy README, ARCHITECTURE §20.3, AGENT §20, HARNESS §12.
 
-To do:
-- [ ] **User:** add the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets and the `CI_PUBLISH=false` variable in GitHub.
-- [ ] **With approval:**
-  1. push to `main`, which triggers the verification run (nothing is published). Done on 2026-12-07: run 47818384244 failed in the unit job, because the runner had no Tesseract. Fixed locally: the unit job now installs `tesseract-ocr`;
-     Run 47819649150 (`6da6869`): 136 of 137 live tests passed. `test_cors_restricted` failed because the CI `.env` had the production-style `CORS_ORIGINS=https://localhost`. Fixed locally: the CI overlay allows `http://localhost:5173`, production is unchanged, and failures now also appear as sanitized annotations on the public run page;
-  2. review the run;
-  3. set `CI_PUBLISH=true` and start a new run to publish;
-  4. deploy a CI-built tag on the VM by hand (`deploy.sh`).
+Rollout (all on GitHub, approved step by step):
+- [x] **User:** added the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets and `CI_PUBLISH=false`.
+- [x] Run 47818384244 (`575cabf`, push) failed in the unit job: no Tesseract on the runner. Fixed in `6da6869` (the unit job installs `tesseract-ocr`).
+- [x] Run 47819649150 (`6da6869`, push): unit, preflight, and the build and scan of 13 images passed. In the live job:
+  - the storage and DB-readiness checks passed;
+  - 136 of 137 live tests passed;
+  - `test_cors_restricted` failed: the CI `.env` had the production-style `CORS_ORIGINS=https://localhost`.
+
+  Fixed in `555c03c`: the CI overlay allows `http://localhost:5173`, and failures now also appear as sanitized annotations.
+- [x] Run 48281542648 (`555c03c`, push): **all green**; publishing skipped (`CI_PUBLISH=false`).
+- [x] **User:** set `CI_PUBLISH=true`. Run 48284676894 (`555c03c`, manual) published the 13 images `1deepanjan1/coverwise:<service>-555c03c`. Docker Hub now holds 26 tags (user-verified).
+- [ ] Optional, with approval: deploy a CI-built tag on the VM by hand (`IMAGE_SOURCE=hub IMAGE_TAG=555c03c bash scripts/deploy/deploy.sh`, after shipping the matching scripts). CI never deploys.
+
+**Note:** with `CI_PUBLISH=true`, every push to `main` that changes more than `docs/**` / `*.md` builds, tests and publishes that commit's 13 images.
