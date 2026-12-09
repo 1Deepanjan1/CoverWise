@@ -48,8 +48,9 @@ cleanup() {
     echo "::endgroup::"
     # container states only (no log text) as annotations: readable on the public run page without a sign-in
     local bad
-    bad="$(dc ps -a --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' 2>/dev/null \
-      | awk '($2 != "running" && !($2 == "exited" && $4 == "0")) || $3 == "unhealthy"' | head -n 10 || true)"
+    # '|' separated: Health is empty for containers without a healthcheck, which shifted space-separated columns
+    bad="$(dc ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null \
+      | awk -F'|' '($2 != "running" && !($2 == "exited" && $4 == "0")) || $3 == "unhealthy"' | head -n 10 || true)"
     if [[ -n "$bad" ]]; then
       annotate error --title "Containers not healthy" "$(tr '\n' ';' <<< "$bad")"
     fi

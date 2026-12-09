@@ -285,3 +285,13 @@ Main step times on the free runner (run 48281542648):
 Natively (full stop/start of every process, SQLite checkpointer) this passed on 2026-12-09. `scripts/ci/live-tests.sh` runs it around the restarts of postgres, knowledge-db and the services, agent-service included (PostgreSQL checkpointer).
 
 **Not verified locally:** the PostgreSQL checkpointer, `knowledge-db-init` and the 14-image build. They run in the next GitHub Actions run (needs push approval).
+
+**CI run 5 (48296087871, `004a111`, 2026-12-09, `CI_PUBLISH=false`):**
+- Passed: the unit job; the build and layer/config/history scan of all 14 images.
+- Failed: the live tests. Both agent e2e tests got gateway 503s (agent-service did not answer within 10 s).
+- **Root cause:** a deadlock that only happens with PostgreSQL.
+  - The checkpointer was built lazily inside the first request. While holding the graph lock, `PostgresSaver.setup()` ran `CREATE INDEX CONCURRENTLY`, which waits for every older transaction in `coverwise_agent`.
+  - The status request (`GET /runs/{id}`) held such a transaction while waiting for the graph lock.
+  - SQLite (native runs and unit tests) has no such wait, so it could not show up locally.
+- **Fix:** agent-service builds the checkpointer and graph at startup (the app factory's startup hook), before any request. `tests/test_startup.py` fails without the fix.
+- Also fixed: the "Containers not healthy" annotation listed one-shot jobs that had exited 0, because the empty Health column shifted the fields.
