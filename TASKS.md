@@ -191,7 +191,7 @@ Full plan, gates and costs: [docs/implementation-plan-next-features.md](docs/imp
   - Advisory only, shown to admins.
   - Never auto-rejects a claim.
 - [ ] Step 3: personalized plan recommendations (plan §4), with explanations based on catalog and quote logic.
-- [ ] Step 4: agentic claim assessment with LangGraph (plan §3).
+- [ ] Step 4: agentic claim assessment with LangGraph (plan §3). **Superseded on 2026-12-09** by the multi-agent plan below.
   - Lives in `claims-service/app/assessment/`, with mandatory human approval.
   - Dependencies already approved (gate G1): `langgraph`, `langgraph-checkpoint-sqlite`. Install them when the step starts.
 - [ ] Step 5: real Azure OpenAI (plan §1).
@@ -262,3 +262,35 @@ Rollout (all on GitHub, approved step by step):
 - [ ] Optional, with approval: deploy a CI-built tag on the VM by hand (`IMAGE_SOURCE=hub IMAGE_TAG=555c03c bash scripts/deploy/deploy.sh`, after shipping the matching scripts). CI never deploys.
 
 **Note:** with `CI_PUBLISH=true`, every push to `main` that changes more than `docs/**` / `*.md` builds, tests and publishes that commit's 13 images.
+
+## Multi-agent AI with LangGraph (approved 2026-12-09)
+Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). Approved decisions:
+- the phase order P0 → P5 (P6 Azure stays gated);
+- a dedicated agent-service;
+- the new dependency `langgraph-checkpoint-postgres`;
+- admin agents on demand.
+
+- [x] **P0 Foundations** (local commit, not pushed):
+  - **agent-service:**
+    - the LangGraph supervisor and four agent subgraphs (plan → act tool loop);
+    - shared state with a dedup reducer;
+    - the read-only tool registry with four-level authorization;
+    - checkpoints (SQLite natively, PostgreSQL in containers);
+    - `human_review` interrupt and resume, `record_outcome`;
+    - audit tables (runs, steps, review tasks);
+    - per-run limits; LangSmith tracing off.
+  - **Read-only internal endpoints:** claims `review-bundle`, customer `kyc/{id}/summary`.
+  - **Gateway:** `/api/agents` (AI routes, chat rate limit for support messages).
+  - **Compose:** `agent-service` plus the `knowledge-db-init` job, with `coverwise_agent` in knowledge-db and an idempotent init script.
+  - **Deploy kit:** 14 images, `AGENT_DB_PASSWORD`, backups, optional restore.
+  - **CI:** image list, one-shot jobs, restart check.
+  - **Native harness:** port 8011.
+  - **Tests:** 44 agent-service, 7 endpoint, 2 gateway, 5 compose contract, 2 live e2e.
+  - **Not in P0:** frontend changes (the UI arrives with the agents that have something to show: P1–P4). The fraud-input endpoints move to P1.
+- [ ] P1 Fraud Detection Agent (deterministic scorer + explain).
+- [ ] P2 KYC Verification Agent + admin AI review UI.
+- [ ] P3 Claim Assessment Agent.
+- [ ] P4 Customer Support Agent (assistant integration, escalations).
+- [ ] P5 Multi-agent hardening, evaluations.
+- [ ] P6 (gated G2/G3) Azure OpenAI.
+- [ ] **With approval:** push P0 to `main`. CI then builds, scans and live-tests 14 images, including the PostgreSQL checkpointer and `knowledge-db-init`. With `CI_PUBLISH=true` it also publishes them.

@@ -25,6 +25,7 @@ SERVICE_PORTS = {
     "notification": 8008,
     "document": 8009,
     "rag": 8010,
+    "agent": 8011,
 }
 
 

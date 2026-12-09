@@ -68,6 +68,10 @@ services:
     image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:rag-service-${IMAGE_TAG:?set IMAGE_TAG}
     build: *hub-build
     pull_policy: missing
+  agent-service:
+    image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:agent-service-${IMAGE_TAG:?set IMAGE_TAG}
+    build: *hub-build
+    pull_policy: missing
   knowledge-seed:   # reuses the document-service image: nothing extra to build or publish
     image: ${DOCKERHUB_REPO:?set DOCKERHUB_REPO}:document-service-${IMAGE_TAG:?set IMAGE_TAG}
     build: !reset null

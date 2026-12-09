@@ -526,7 +526,7 @@ Rules:
 ### 20.3 CI/CD (GitHub Actions) and runtime hardening (2026-12-07)
 - **Pipeline.** `.github/workflows/ci-cd.yml`, on pushes to `main` and manual runs.
   - Unit job: lint, all unit suites, offline contract tests, frontend.
-  - Images job: throwaway `.env` with the fake AI provider → registry preflight → build and scan of all 13 images → live Docker Compose tests → publish.
+  - Images job: throwaway `.env` with the fake AI provider → registry preflight → build and scan of all 13 images (14 from the agent-service, §21) → live Docker Compose tests → publish.
   - It never deploys. The VM keeps running its recorded tag until an operator runs `deploy.sh`.
 - **Publish gate.** Publishing needs all of: a run on `main`, the repository variable `CI_PUBLISH=true`, and every earlier step passed. It goes only through `publish-images.sh`, which re-scans, refuses a public repository, and refuses any tag that already exists or cannot be verified. Tags are therefore write-once.
 - **Trust boundary.** The GitHub repository is public; the Docker Hub repository is private.
@@ -536,3 +536,80 @@ Rules:
   - Nothing is uploaded as an artifact.
 - **Database readiness.** PostgreSQL healthchecks pass only once the final server is on TCP and the init script has finished. `Database.wait_until_ready()` in the shared app factory also waits up to `DB_STARTUP_TIMEOUT` before `create_all`.
 - **File storage ownership.** Service images run as uid/gid 10001 and own `/data/*` (mode 0700). One-shot `storage-init` / `ai-storage-init` containers repair existing volumes before the customer, claims, document and rag services start. They use the official `postgres:16-alpine` image, with no network, a read-only root and minimal capabilities.
+
+## 21. Multi-agent AI with LangGraph: agent-service (P0 foundations, 2026-12-09)
+
+Plan and phases: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). P0 builds the framework that the four agents (KYC verification, fraud detection, claim assessment, customer support) run on. The decision logic arrives in P1–P4.
+
+### 21.1 Service boundary
+- **`services/agent-service`** (port 8011, Compose profile `ai`, gateway prefix `/api/agents`, behind `GATEWAY_AI_ROUTES`).
+  - It owns **no business data**. It reads other services only through read-only tools.
+  - Its own tables (`agent_runs`, `agent_steps`, `review_tasks`) hold advisory output and the audit trail.
+  - LangGraph checkpoints use PostgreSQL in containers (`langgraph-checkpoint-postgres`) and a SQLite file natively and in tests.
+- **Database:** `coverwise_agent`, owned by the restricted role `cw_agent`, in the **knowledge-db** container (the AI profile's PostgreSQL). The core `postgres` container is untouched.
+  - The plan had suggested the main database. Using knowledge-db keeps everything AI inside the AI profile and reuses its backups.
+  - `scripts/db/init-knowledge-db.sh` is now **idempotent**. The postgres entrypoint runs it on a fresh volume, and the one-shot `knowledge-db-init` job runs it on every start, so `coverwise_agent` also appears on volumes created earlier. Existing roles, passwords and data are never changed.
+- **New read-only internal endpoints**, using the existing `X-Internal-Token`, not routed by the gateway. Both reuse stored check results and never re-run them:
+  - claims-service `GET /internal/claims/{id}/review-bundle`: the claim, its timeline, document findings and claim summary. It never includes names from documents, OCR text, file or storage keys. The customer's description is PII-masked and marked untrusted.
+  - customer-service `GET /internal/customers/kyc/{id}/summary`: status, review state, finding codes, which fields were found, and history counts. It never includes names, dates of birth, ID numbers (even masked), files or OCR text.
+  - The existing `GET /internal/customers/{user_id}/kyc` (status only) is reused.
+  - The fraud-input endpoints (`fraud-signals`, `kyc-signals`) move to P1, together with the scorer that uses them.
+
+### 21.2 Graph (LangGraph `StateGraph`)
+```
+START → supervisor ─(case kind)→ kyc_agent ─────────────────────→ assemble → human_review (interrupt) → record_outcome → END
+                    ├──────────→ claim_agent ─(hand-off)→ fraud_agent ─┘
+                    ├──────────→ fraud_agent ───────────────────┘
+                    ├──────────→ support_agent → END (customer answer; no decision to review)
+                    └──────────→ END (refused: role, kind or subject mismatch)
+```
+- **Shared state** (`app/state.py`, `CaseState`): subject, actor, evidence keyed by tool with provenance, findings, fraud, draft, reply, route and trace, hitl, budget, errors.
+  - Lists use an id-based append reducer. A subgraph used as a node returns its whole state, so plain concatenation would duplicate items.
+  - Checkpoints hold plain JSON only (`LANGGRAPH_STRICT_MSGPACK=true`).
+  - A customer's token travels in the run-time `context`, which is never checkpointed (tested).
+- **Agents are compiled subgraphs** with a **plan → act loop** (tool calling).
+  - The deterministic planner proposes tool calls from the subject and the evidence gathered so far, in rounds. For a claim the rounds are: bundle, then policy and KYC status, then policy wording.
+  - The executor authorises and runs them, and the loop ends when nothing is left to look up or the budget is used up.
+  - `tools.REGISTRY.specs(agent)` exports OpenAI-style function schemas, so a model-driven planner (Azure, after G2) can propose calls. The same executor still checks every one.
+- **Conditional routing:**
+  - the supervisor routes by case kind, actor role and subject type;
+  - plan → act or finish;
+  - claim → fraud hand-off;
+  - a missing subject goes to `subject_missing` (no review task);
+  - budget exhaustion goes to finish and then still to human review.
+- **Collaboration:** the Fraud agent runs alone (`fraud_screen`) or as the Claim agent's sub-agent. Through the shared state it reuses evidence the Claim agent already fetched. The trace records each hand-off.
+- **Human in the loop:** every admin case ends in `interrupt()` at `human_review` and opens a `review_tasks` row.
+  1. The admin decides on the **existing** endpoint (`POST /claims/{id}/review`, `POST /customers/kyc/{id}/review`).
+  2. The admin calls `POST /agents/runs/{id}/resume` with `{agreed, note}`.
+  3. `record_outcome` reads (never writes) the subject to record the actual decision.
+
+  Waiting runs survive restarts (checkpoints; tested).
+- **Limits:**
+  - per run: steps (`AGENT_MAX_STEPS`), tool calls (`AGENT_MAX_TOOL_CALLS`) and time (`AGENT_RUN_TIMEOUT_SECONDS`);
+  - per tool: a timeout (`AGENT_TOOL_TIMEOUT_SECONDS`);
+  - one open run per case (409).
+
+  Admin runs start **on demand only** (no auto-run in P0).
+
+### 21.3 Tools and authorization
+| Tool | Agents | Scope | Endpoint |
+|---|---|---|---|
+| `kyc_submission_summary` | KYC | admin | customer `GET /internal/customers/kyc/{id}/summary` |
+| `customer_kyc_status` | KYC, Fraud, Claim | admin | customer `GET /internal/customers/{user_id}/kyc` |
+| `claim_review_bundle` | Claim, Fraud | admin | claims `GET /internal/claims/{id}/review-bundle` |
+| `policy_details` | Claim, Fraud | admin | policy `GET /internal/policies/{id}` (insured and nominee names projected away) |
+| `policy_wording_search` | Claim | admin | rag `POST /internal/search` (read-only; passages marked untrusted) |
+| `my_claims`, `my_claim`, `my_kyc`, `my_policies` | Support | owner | public `GET /claims`, `/claims/{id}`, `/customers/me/kyc`, `/policies` with the customer's own JWT |
+
+Every call is checked four times before any request is made:
+1. **Agent allow-list:** the tool must be registered for the calling agent.
+2. **Role:** admin tools need an admin actor and the internal token. Owner tools need a customer actor and that customer's JWT, so the owning service enforces ownership.
+3. **Arguments:** validated by Pydantic, extra fields refused.
+4. **Case binding:** id arguments must be the subject or ids found in evidence already gathered.
+
+The registry refuses, at import, any non-GET tool (except the wording search) and any path with a decision segment (`review`, `approve`, `verify`, `activate`, `payments`, `admin`, ...). Agents therefore cannot approve claims, verify identities or move money. Fraud data, findings and drafts are admin-only; customers get `{reply}` only.
+
+### 21.4 Deployment
+- **Images and config:** a 14th image, `agent-service`, appears in `publish-images.sh`, the hub and prod overlays, `lib.sh` `AI_SERVICES`, and the CI image list and restart check. `AGENT_DB_PASSWORD` is generated by `generate-env.sh`, and `require_env` / `ai-profile.sh on` add it to older `.env` files.
+- **Backups:** `backup.sh` and `restore.sh` cover `coverwise_agent`. Older backups without it restore the other databases and leave it as it is.
+- **Tracing and data:** LangSmith tracing is forced off (`LANGSMITH_TRACING=false`, `LANGCHAIN_TRACING_V2=false`), so no run data leaves the deployment. No LangChain model packages are used: P1+ nodes will call `coverwise_ai`, so `AI_PROVIDER=fake` stays the default and the token budget applies.

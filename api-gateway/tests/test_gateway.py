@@ -161,3 +161,21 @@ def test_rate_limits_can_be_switched_off(client, monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
     for _ in range(3):
         assert client.post("/api/auth/login", json={"email": "a@b.test", "password": "x"}).status_code == 200
+
+
+def test_agent_routes_go_to_the_agent_service_and_follow_the_ai_switch(client, upstream, monkeypatch):
+    assert client.get("/api/agents/runs").status_code == 401  # a login is always required
+    assert client.get("/api/agents/runs", headers=auth_header(1, "admin")).status_code == 200
+    assert upstream.requests[-1].url.port == 8011
+    assert client.get("/api/agents/internal/anything", headers=auth_header(1, "admin")).status_code == 404
+    assert "agent" in client.get("/health/services").json()["services"]
+    monkeypatch.setenv("GATEWAY_AI_ROUTES", "false")
+    assert client.get("/api/agents/runs", headers=auth_header(1, "admin")).status_code == 404
+    assert "agent" not in client.get("/health/services").json()["services"]
+
+
+def test_support_agent_messages_share_the_chat_rate_limit():
+    from app.main import rate_rules
+
+    assert rate_rules("POST", "agents/support/messages") == ["default", "chat"]
+    assert rate_rules("POST", "agents/cases") == ["default"]

@@ -16,7 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "exampleuser/coverwise"
 TAG = "abc1234"
-IMAGES = 13
+IMAGES = 14
 
 
 def find_bash() -> str | None:
@@ -130,7 +130,7 @@ def test_preflight_checks_registry_only(sandbox):
         assert not docker_calls(sandbox, call), call
 
 
-def test_no_build_scans_then_pushes_all_13(sandbox):
+def test_no_build_scans_then_pushes_all_images(sandbox):
     rc, out = publish(sandbox, "--no-build", "--confirm-private")
     assert rc == 0, out
     assert not docker_calls(sandbox, "compose"), "--no-build must not build"

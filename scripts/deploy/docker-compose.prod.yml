@@ -33,6 +33,8 @@ services:
     ports: !reset []
   rag-service:
     ports: !reset []
+  agent-service:
+    ports: !reset []
 
   api-gateway:
     ports: !override ["127.0.0.1:8000:8000"]

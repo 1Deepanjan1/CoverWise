@@ -1,4 +1,4 @@
-# CoverWise CI/CD: test -> build all 13 images -> scan -> live Docker Compose test -> publish to Docker Hub.
+# CoverWise CI/CD: test -> build all 14 images -> scan -> live Docker Compose test -> publish to Docker Hub.
 #
 # Runs on every push to main (not for documentation-only changes) and manually (Actions tab -> CI/CD -> Run
 # workflow). Images go to ONE private Docker Hub repository with commit tags (<repo>:<service>-<commit>), using the
@@ -6,7 +6,7 @@
 #
 # Publishing happens only when ALL of these hold: every earlier step passed (unit tests, build, image scan, live
 # tests), the run is on main, and the repository variable CI_PUBLISH is exactly "true". publish-images.sh then
-# checks again that the Docker Hub repository is not public and that none of the 13 tags exists yet (published
+# checks again that the Docker Hub repository is not public and that none of the 14 tags exists yet (published
 # tags are never overwritten; an inconclusive registry answer stops the publish) and re-scans before pushing.
 #
 # Repository settings (Settings -> Secrets and variables -> Actions):
@@ -99,7 +99,7 @@ jobs:
       - name: Image tag = commit
         run: echo "IMAGE_TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
-      - name: Free disk space for 13 images
+      - name: Free disk space for 14 images
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
@@ -130,7 +130,7 @@ jobs:
         if: env.ON_MAIN == 'true'
         run: bash scripts/deploy/publish-images.sh --preflight --confirm-private --tag "$IMAGE_TAG" --repo "$DOCKERHUB_REPO"
 
-      - name: Build all 13 images and scan layers, config and history (nothing is pushed)
+      - name: Build all 14 images and scan layers, config and history (nothing is pushed)
         run: bash scripts/deploy/publish-images.sh --dry-run --tag "$IMAGE_TAG" --repo "$DOCKERHUB_REPO"
 
       - name: Live Docker Compose tests (storage ownership, DB readiness, live suites, restarts)

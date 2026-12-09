@@ -2,7 +2,7 @@
 # Switch the optional AI services (compose profile "ai") on or off, then redeploy.
 #
 #   bash scripts/deploy/ai-profile.sh status
-#   bash scripts/deploy/ai-profile.sh on      # pgvector knowledge base + document-service + rag-service + seed job
+#   bash scripts/deploy/ai-profile.sh on      # pgvector knowledge base, document/rag/agent services, init + seed jobs
 #   bash scripts/deploy/ai-profile.sh off     # core marketplace only; AI data volumes are kept, not deleted
 #
 # Edits only COMPOSE_PROFILES and COVERWISE_AI in .env (other values untouched, mode 600 kept). AI_PROVIDER is not
@@ -19,12 +19,7 @@ case "${1:-status}" in
     if ai_enabled; then echo "AI profile: on"; else echo "AI profile: off"; fi
     exit 0 ;;
   on)
-    for var in KNOWLEDGE_DB_SUPERUSER_PASSWORD RAG_DB_PASSWORD DOCUMENT_DB_PASSWORD; do
-      if ! grep -Eq "^$var=.+" .env; then
-        echo "$var=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 40)" >> .env
-        echo "added $var to .env"
-      fi
-    done
+    ensure_ai_passwords
     set_var COMPOSE_PROFILES ai
     set_var COVERWISE_AI true ;;
   off)
@@ -35,8 +30,8 @@ case "${1:-status}" in
         export SKIP_BACKUP=1
       fi
       say "Stopping the AI services (their volumes are kept)"
-      C stop knowledge-seed rag-service document-service ai-storage-init knowledge-db || true
-      C rm -f knowledge-seed rag-service document-service ai-storage-init knowledge-db || true
+      C stop knowledge-seed agent-service rag-service document-service knowledge-db-init ai-storage-init knowledge-db || true
+      C rm -f knowledge-seed agent-service rag-service document-service knowledge-db-init ai-storage-init knowledge-db || true
     fi
     set_var COMPOSE_PROFILES ""
     set_var COVERWISE_AI false ;;

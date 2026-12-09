@@ -61,11 +61,11 @@ def test_images_job_needs_the_unit_tests():
 
 
 def test_build_scan_and_live_tests_come_before_publishing():
-    build = index("Build all 13 images")
+    build = index("Build all 14 images")
     live = index("Live Docker Compose tests")
     publish = index("Publish to Docker Hub")
     assert build < live < publish
-    assert "publish-images.sh --dry-run" in step("Build all 13 images")["run"]
+    assert "publish-images.sh --dry-run" in step("Build all 14 images")["run"]
     assert "scripts/ci/live-tests.sh" in step("Live Docker Compose tests")["run"]
 
 

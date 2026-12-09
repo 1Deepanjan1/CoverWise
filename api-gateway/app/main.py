@@ -37,8 +37,9 @@ ROUTES = {
     "notifications": "notification",
     "documents": "document",  # AI Phase 1
     "assistant": "rag",  # AI Phase 1
+    "agents": "agent",  # multi-agent (LangGraph), advisory only
 }
-AI_ROUTES = {"documents", "assistant"}
+AI_ROUTES = {"documents", "assistant", "agents"}
 
 
 def active_routes() -> dict[str, str]:
@@ -105,7 +106,7 @@ def rate_rules(method: str, full_path: str) -> list[str]:
         names.append("login")
     elif method == "POST" and full_path == "auth/register":
         names.append("register")
-    elif method == "POST" and full_path == "assistant/chat":
+    elif method == "POST" and full_path in ("assistant/chat", "agents/support/messages"):
         names.append("chat")
     elif method == "POST" and (
         full_path in ("documents", "customers/me/kyc") or re.fullmatch(r"claims/[^/]+/documents", full_path)

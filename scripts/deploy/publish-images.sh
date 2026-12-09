@@ -9,7 +9,8 @@
 #
 # Images (tag = git commit, immutable; there is no moving "latest" tag, so a rollback is always an exact commit):
 #   <repo>:<service>-<commit>     auth, customer, catalog, quote, policy, payment, claims, notification,
-#                                 api-gateway, document-service, rag-service   (knowledge-seed reuses document-service)
+#                                 api-gateway, document-service, rag-service, agent-service
+#                                 (knowledge-seed reuses document-service; knowledge-db-init uses pgvector)
 #   <repo>:frontend-<commit>      core UI       (VITE_ENABLE_AI_FEATURES=false, VITE_API_URL=/api)
 #   <repo>:frontend-ai-<commit>   AI-enabled UI (VITE_ENABLE_AI_FEATURES=true,  VITE_API_URL=/api)
 # The AI images are always published, so the AI profile can be switched on later with the same commit.
@@ -19,7 +20,7 @@
 #   * the repository must not be public. A private repository is invisible without a login, so create it as
 #     Private in Docker Hub yourself first and pass --confirm-private (a push to a missing repository would create
 #     it with your account's default visibility);
-#   * none of the 13 tags may exist on Docker Hub yet: published tags are never overwritten. Each tag is looked up
+#   * none of the 14 tags may exist on Docker Hub yet: published tags are never overwritten. Each tag is looked up
 #     with your login; only an explicit "no such manifest" answer counts as absent. Anything else (no login, no
 #     access, a missing repository, a network error, a timeout) is inconclusive and stops the publish, so a push
 #     can neither replace an image nor create a repository by accident.
@@ -50,7 +51,7 @@ valid_repo "$REPO" || die "set DOCKERHUB_REPO=<dockerhub-user>/<repository> or p
 valid_tag "$TAG" || die "invalid tag: $TAG"
 
 BACKEND=(auth-service customer-service catalog-service quote-service policy-service payment-service
-  claims-service notification-service api-gateway document-service rag-service)
+  claims-service notification-service api-gateway document-service rag-service agent-service)
 HUB_FILES=(-f docker-compose.yml -f scripts/deploy/docker-compose.prod.yml -f scripts/deploy/docker-compose.hub.yml)
 hubc() {  # hubc <COVERWISE_AI> <FRONTEND_VARIANT> <compose args...>
   $SUDO env DOCKERHUB_REPO="$REPO" IMAGE_TAG="$TAG" COVERWISE_AI="$1" FRONTEND_VARIANT="$2" \

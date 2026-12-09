@@ -442,3 +442,53 @@ def internal_kyc_status(user_id: int, db: Session = Depends(database.session)):
             latest.verification_status if latest else None, latest and latest.review_decision
         ),
     }
+
+
+# Fields an advisory agent may see from the automatic checks. Names, dates of birth and the (masked) ID number stay
+# out: the findings already say whether they matched the profile.
+AGENT_FIELDS = ("expiry_date", "other_id_types")
+
+
+@internal.get("/kyc/{submission_id}/summary")
+def internal_kyc_summary(submission_id: int, db: Session = Depends(database.session)):
+    """Read-only summary of one submission for the agent-service: status, review state and finding codes.
+
+    Reuses the stored results of kyc_checks.check_document (never re-runs them). No file, OCR text, name, date of
+    birth or ID number, masked or not, and no detail that says which other account shares a document."""
+    sub = db.get(KycSubmission, submission_id)
+    if sub is None:
+        raise ApiError(404, "KYC submission not found")
+    extracted = sub.extracted or {}
+    subs = _submissions(db, sub.user_id)
+    return {
+        "id": sub.id,
+        "user_id": sub.user_id,
+        "doc_type": sub.doc_type,
+        "verification_status": sub.verification_status,
+        "review_decision": sub.review_decision,
+        "checked_at": sub.checked_at.isoformat() if sub.checked_at else None,
+        "created_at": sub.created_at.isoformat(),
+        "file_available": sub.storage_key != PURGED,
+        "fields_found": {
+            "name": bool(extracted.get("name")),
+            "date_of_birth": bool(extracted.get("date_of_birth") or extracted.get("year_of_birth")),
+            "id_number": bool(extracted.get("id_number_masked")),
+        },
+        "fields": {k: extracted.get(k) for k in AGENT_FIELDS},
+        "findings": [
+            {
+                "code": f.get("code"),
+                "severity": f.get("severity"),
+                "message": f.get("admin_message") or f.get("message"),
+            }
+            for f in (sub.findings or [])
+        ],
+        "customer_history": {
+            "submissions": len(subs),
+            "rejected": sum(1 for s in subs if s.review_decision == "REJECTED"),
+            "is_latest": bool(subs) and subs[-1].id == sub.id,
+        },
+        "overall_status": kyc_checks.overall_status(
+            subs[-1].verification_status if subs else None, subs[-1].review_decision if subs else None
+        ),
+    }

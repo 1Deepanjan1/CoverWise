@@ -17,7 +17,9 @@ RESTORE_AI=0
 if ai_enabled; then
   if [[ -s "$SRC/knowledge-knowledge.dump" ]]; then
     for entry in "${KNOWLEDGE_DATABASES[@]}"; do
-      [[ -s "$SRC/knowledge-${entry%%:*}.dump" ]] || die "missing knowledge-${entry%%:*}.dump"
+      db="${entry%%:*}"
+      [[ -s "$SRC/knowledge-$db.dump" || " ${KNOWLEDGE_DATABASES_OPTIONAL[*]} " == *" $db "* ]] \
+        || die "missing knowledge-$db.dump"
     done
     RESTORE_AI=1
   else
@@ -47,6 +49,7 @@ if [[ $RESTORE_AI == 1 ]]; then
   say "Knowledge databases (AI profile)"
   for entry in "${KNOWLEDGE_DATABASES[@]}"; do
     db="${entry%%:*}"
+    if [[ ! -s "$SRC/knowledge-$db.dump" ]]; then echo "  coverwise_$db: not in this backup, left as it is"; continue; fi
     # As the superuser and keeping the original owners (cw_rag / cw_document, created by init-knowledge-db.sh):
     # the dump also contains the pgvector extension, which only a superuser may recreate.
     C exec -T knowledge-db pg_restore -U postgres --clean --if-exists -d "coverwise_$db" \

@@ -4,7 +4,7 @@
 #   bash scripts/deploy/generate-env.sh --domain coverwise.example.com [--admin-email admin@coverwise.test] [--with-ai]
 #
 # --with-ai also turns on the optional AI services (compose profile "ai": pgvector knowledge base,
-# document-service, rag-service) with the offline fake provider. Database passwords for them are always
+# document-service, rag-service, agent-service) with the offline fake provider. Database passwords for them are always
 # generated, so the profile can be switched on later with scripts/deploy/ai-profile.sh on.
 #
 # Secrets are generated on the VM and stay there (chmod 600). Nothing is printed except the variable names and
@@ -71,6 +71,7 @@ umask 077
   echo "KNOWLEDGE_DB_SUPERUSER_PASSWORD=$(rand 40)"
   echo "RAG_DB_PASSWORD=$(rand 40)"
   echo "DOCUMENT_DB_PASSWORD=$(rand 40)"
+  echo "AGENT_DB_PASSWORD=$(rand 40)"
   echo "# AI stays offline/free unless you deliberately configure Azure OpenAI (paid) later."
   echo "AI_PROVIDER=fake"
   echo

@@ -15,8 +15,10 @@ FILE_VOLUMES=(claimdocs kycdocs)
 
 # Optional AI services (compose profile "ai"): on when .env has COMPOSE_PROFILES containing "ai"
 # (scripts/deploy/ai-profile.sh on|off). Their data lives in a separate pgvector container.
-AI_SERVICES=(document-service rag-service)
-KNOWLEDGE_DATABASES=(knowledge:rag documents:document)   # coverwise_<db>:<owner role cw_...>
+AI_SERVICES=(document-service rag-service agent-service)
+KNOWLEDGE_DATABASES=(knowledge:rag documents:document agent:agent)   # coverwise_<db>:<owner role cw_...>
+KNOWLEDGE_DATABASES_OPTIONAL=(agent)   # older backups (taken before agent-service existed) do not have it
+AI_DB_PASSWORDS=(KNOWLEDGE_DB_SUPERUSER_PASSWORD RAG_DB_PASSWORD DOCUMENT_DB_PASSWORD AGENT_DB_PASSWORD)
 AI_FILE_VOLUMES=(knowledgeblobs aiusage)
 ai_enabled() { [[ -f .env ]] && grep -Eq '^COMPOSE_PROFILES=([^#]*,)?ai(,|$|[[:space:]])' .env; }
 PROFILE_ARGS=()
@@ -83,6 +85,18 @@ C() {  # passes the image variables explicitly, so they survive sudo
 require_env() {
   [[ -f .env ]] || die ".env missing: run scripts/deploy/generate-env.sh --domain <host> first"
   [[ "$(stat -c %a .env)" == "600" ]] || chmod 600 .env
+  if ai_enabled; then ensure_ai_passwords; fi
+}
+
+ensure_ai_passwords() {  # adds AI database passwords missing from an older .env (e.g. AGENT_DB_PASSWORD); keeps others
+  local var
+  for var in "${AI_DB_PASSWORDS[@]}"; do
+    if ! grep -Eq "^$var=.+" .env; then
+      echo "$var=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 40)" >> .env
+      echo "added $var to .env"
+    fi
+  done
+  chmod 600 .env
 }
 
 running() { [[ -n "$(C ps -q 2>/dev/null)" ]]; }
@@ -113,6 +127,7 @@ smoke() {  # public pages and API through Nginx, as a visitor would see them
   if ai_enabled; then  # AI routes exist (401 without a token, not 404) and still require a login
     [[ "$(status_of -X POST "$base/api/assistant/chat")" == 401 ]] || { echo "smoke: assistant not 401" >&2; return 1; }
     [[ "$(status_of "$base/api/documents")" == 401 ]] || { echo "smoke: documents not 401" >&2; return 1; }
+    [[ "$(status_of "$base/api/agents/runs")" == 401 ]] || { echo "smoke: agents not 401" >&2; return 1; }
   fi
   echo "smoke ok: $base"
 }

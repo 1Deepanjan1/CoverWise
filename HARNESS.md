@@ -251,3 +251,30 @@ Main step times on the free runner (run 48281542648):
 - preflight: 17 s;
 - build and scan of 13 images: 228 s;
 - live Compose tests: 64 s.
+
+## 13. Multi-agent (LangGraph) harness: P0 foundations (2026-12-09)
+
+| What | Command | Result (2026-12-09) |
+|---|---|---|
+| agent-service unit suite (fake services; flows, security, state) | `cd services\agent-service; ..\..\.venv\Scripts\python.exe -m pytest -q tests` | 44 passed |
+| New internal endpoints | `pytest services/claims-service/tests/test_internal_review_bundle.py`, `pytest services/customer-service/tests/test_internal_kyc_summary.py` | 3 + 4 passed (run in either order) |
+| Gateway agent routes | `cd api-gateway; pytest -q tests` | 19 passed |
+| Compose and CI contracts (14 images, agent-service, knowledge-db-init) | offline contract tests in `scripts/ci/unit-tests.sh` | 120 passed |
+| Full unit runner, GitHub Actions mode | `GITHUB_ACTIONS=true SKIP_FRONTEND=1 bash scripts/ci/unit-tests.sh` | all suites passed, 0 annotations (frontend unchanged, skipped locally) |
+| Live, native stack (12 services incl. agent-service) | `scripts\start.ps1 -NoFrontend`, then `pytest tests` | 165 passed, incl. `tests/e2e/test_agents.py` |
+
+**What the tests prove:**
+- **Shared state:** the Fraud agent reuses the Claim agent's evidence (one bundle request), and the dedup reducer leaves no duplicated items after hand-offs.
+- **Tool calling:** tools are planned in rounds, each using earlier evidence.
+- **Routing:** cases reach the right agent (supervisor), and a missing subject or exhausted budget takes the right path.
+- **Collaboration:** the claim → fraud hand-off appears in the trace.
+- **Checkpointing:** a run waiting for review resumes after a simulated restart, and no token, policy name, phone number or email appears in the checkpoint or agent database files.
+- **Human in the loop:** every admin case waits at `human_review`. The live test approves the claim through the existing endpoint, resumes, and `observed_outcome=APPROVED` is recorded, while the claim stayed `SUBMITTED` until the person acted.
+- **Authorization:**
+  - each refusal code is tested (tool not allowed, wrong role, no token, out of scope, bad arguments);
+  - the admin endpoints return 403 for customers;
+  - the supervisor refuses customer actors for admin cases, even when the graph is called directly;
+  - two customers see only their own claims, live too.
+- **Read-only:** every downstream call in the flows is a GET except the wording search, and write or decision tools cannot be registered.
+
+**Not verified locally:** the PostgreSQL checkpointer, `knowledge-db-init` and the 14-image build. They run in the next GitHub Actions run (needs push approval).

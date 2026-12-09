@@ -9,7 +9,10 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-AI_SERVICES = {"knowledge-db", "document-service", "rag-service", "knowledge-seed", "ai-storage-init"}
+AI_SERVICES = {
+    "knowledge-db", "document-service", "rag-service", "knowledge-seed", "ai-storage-init", "agent-service",
+    "knowledge-db-init",
+}  # fmt: skip
 CORE_SERVICES = {
     "postgres", "auth-service", "customer-service", "catalog-service", "quote-service", "policy-service",
     "payment-service", "claims-service", "notification-service", "api-gateway", "frontend", "storage-init",
@@ -110,7 +113,7 @@ def test_prod_publishes_no_internal_ports():
 
 # ---------------------------------------------------------------- Docker Hub overlay (publish / pull deploys)
 HUB = load("scripts/deploy/docker-compose.hub.yml")
-CUSTOM_IMAGES = (CORE_SERVICES - {"postgres", "storage-init"}) | {"document-service", "rag-service"}
+CUSTOM_IMAGES = (CORE_SERVICES - {"postgres", "storage-init"}) | {"document-service", "rag-service", "agent-service"}
 
 
 def test_hub_overlay_names_every_custom_image_in_one_repository():
@@ -208,7 +211,7 @@ def test_storage_init_is_minimal_one_shot_root_job(name):
     assert svc["volumes"] and all(v.split(":")[1].startswith("/volumes/") for v in svc["volumes"])
 
 
-@pytest.mark.parametrize("service", sorted(STORAGE) + ["auth-service", "api-gateway"])
+@pytest.mark.parametrize("service", sorted(STORAGE) + ["auth-service", "api-gateway", "agent-service"])
 def test_images_use_fixed_uid_and_gid_and_own_their_data_directories(service):
     path = ROOT / ("api-gateway" if service == "api-gateway" else f"services/{service}") / "Dockerfile"
     text = path.read_text(encoding="utf-8")
@@ -220,3 +223,64 @@ def test_images_use_fixed_uid_and_gid_and_own_their_data_directories(service):
 def test_restore_sets_the_same_owner_and_mode():
     restore = (ROOT / "scripts/deploy/restore.sh").read_text(encoding="utf-8")
     assert "chown -R 10001:10001 /data && chmod 0700 /data" in restore
+
+
+# ---------------------------------------------------------------- agent-service (LangGraph, P0 foundations)
+def test_agent_service_is_ai_only_with_its_own_restricted_database():
+    svc = BASE["services"]["agent-service"]
+    assert svc["profiles"] == ["ai"] and svc["mem_limit"]
+    url = svc["environment"]["AGENT_DATABASE_URL"]
+    assert url.startswith("postgresql+psycopg://cw_agent:${AGENT_DB_PASSWORD") and url.endswith(
+        "@knowledge-db:5432/coverwise_agent"
+    )
+    assert svc["depends_on"]["knowledge-db"] == {"condition": "service_healthy"}
+    assert svc["depends_on"]["knowledge-db-init"] == {"condition": "service_completed_successfully"}
+    assert "volumes" not in svc  # no files: runs, review tasks and checkpoints live in its database
+    assert BASE["x-service"]["environment"]["AGENT_SERVICE_URL"] == "http://agent-service:8011"
+    assert PROD["services"]["agent-service"]["ports"] == {"__tag__": "reset", "value": []}
+
+
+def test_knowledge_db_init_job_adds_new_databases_to_existing_volumes_safely():
+    job = BASE["services"]["knowledge-db-init"]
+    assert job["image"] == BASE["services"]["knowledge-db"]["image"]  # already pulled, nothing to publish
+    assert job["restart"] == "no" and job["read_only"] is True and job["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in job["security_opt"] and "ports" not in job and "env_file" not in job
+    assert job["depends_on"]["knowledge-db"] == {"condition": "service_healthy"}
+    assert job["environment"]["REQUIRE_ALL_DB_PASSWORDS"] == "1" and job["environment"]["PGHOST"] == "knowledge-db"
+    for key, value in job["environment"].items():
+        assert value.startswith("${") or key in ("PGHOST", "POSTGRES_USER", "REQUIRE_ALL_DB_PASSWORDS"), key
+    script_mount = "./scripts/db/init-knowledge-db.sh"
+    assert any(v.startswith(script_mount) and v.endswith(":ro") for v in job["volumes"])
+    assert any(v.startswith(script_mount) for v in BASE["services"]["knowledge-db"]["volumes"])  # same script
+
+
+def test_knowledge_db_init_script_is_idempotent_and_keeps_existing_roles():
+    script = (ROOT / "scripts/db/init-knowledge-db.sh").read_text(encoding="utf-8")
+    assert "[agent]=coverwise_agent" in script
+    assert r"WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec" in script
+    assert r"WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') \gexec" in script
+    assert "ALTER ROLE" not in script  # existing roles and passwords are never changed
+    assert script.rstrip().splitlines()[-2].endswith('-c "CREATE EXTENSION IF NOT EXISTS vector;"')  # still last
+
+
+def test_deploy_kit_knows_the_agent_service():
+    lib = (ROOT / "scripts/deploy/lib.sh").read_text(encoding="utf-8")
+    assert "AI_SERVICES=(document-service rag-service agent-service)" in lib
+    assert "agent:agent" in lib and "KNOWLEDGE_DATABASES_OPTIONAL=(agent)" in lib
+    assert "ensure_ai_passwords" in lib and "AGENT_DB_PASSWORD" in lib and "/api/agents/runs" in lib
+    assert 'echo "AGENT_DB_PASSWORD=$(rand 40)"' in (ROOT / "scripts/deploy/generate-env.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "ensure_ai_passwords" in (ROOT / "scripts/deploy/ai-profile.sh").read_text(encoding="utf-8")
+    restore = (ROOT / "scripts/deploy/restore.sh").read_text(encoding="utf-8")
+    assert "KNOWLEDGE_DATABASES_OPTIONAL" in restore and "not in this backup" in restore
+
+
+def test_agent_image_keeps_tracing_off_and_checkpoints_strict():
+    text = (ROOT / "services/agent-service/Dockerfile").read_text(encoding="utf-8")
+    for setting in ("LANGSMITH_TRACING=false", "LANGCHAIN_TRACING_V2=false", "LANGGRAPH_STRICT_MSGPACK=true"):
+        assert setting in text
+    reqs = (ROOT / "services/agent-service/requirements.txt").read_text(encoding="utf-8")
+    for pin in ("langgraph==", "langgraph-checkpoint-sqlite==", "langgraph-checkpoint-postgres==", "psycopg-pool=="):
+        assert pin in reqs
+    assert "langchain-openai" not in reqs and "langsmith" not in reqs  # no model wrappers, no tracing client pinned

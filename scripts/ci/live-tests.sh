@@ -73,7 +73,7 @@ wait_gateway_ok() {  # wait_gateway_ok <attempts>: every service healthy through
 }
 
 for svc in auth-service customer-service catalog-service quote-service policy-service payment-service \
-  claims-service notification-service api-gateway document-service rag-service frontend-ai; do
+  claims-service notification-service api-gateway document-service rag-service agent-service frontend-ai; do
   image="$DOCKERHUB_REPO:$svc-$IMAGE_TAG"
   docker image inspect "$image" >/dev/null 2>&1 || die "image not built locally: $image (run publish-images.sh --dry-run first)"
 done
@@ -99,7 +99,7 @@ wait_gateway_ok 90 || die "stack not healthy after 450s"
 echo "healthy after $((SECONDS - START))s"
 
 say "Waiting for the one-shot jobs"
-for job in storage-init ai-storage-init knowledge-seed; do
+for job in storage-init ai-storage-init knowledge-db-init knowledge-seed; do
   id="$(dc ps -a -q "$job" | head -n1)"
   [[ -n "$id" ]] || die "$job container not found"
   code="$(timeout 600 docker wait "$id" || echo timeout)"
@@ -144,7 +144,7 @@ rm -f -- "$JUNIT"
 say "Recovery: restart both databases, then the document services"
 dc restart postgres knowledge-db
 wait_gateway_ok 60 || die "stack not healthy after the database restart"
-dc restart customer-service claims-service document-service rag-service
+dc restart customer-service claims-service document-service rag-service agent-service
 wait_gateway_ok 60 || die "stack not healthy after the service restart"
 plans="$(curl -sS -m 10 'http://127.0.0.1:8000/api/catalog/plans?category=health' || true)"
 [[ "$plans" == *'"name"'* ]] || die "catalog returned no plans after the restarts"

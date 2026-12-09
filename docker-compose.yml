@@ -4,8 +4,8 @@
 #
 #   docker compose --env-file .env up --build -d
 #
-# Optional AI services (profile "ai"): knowledge-db (pgvector), document-service, rag-service and a one-shot
-# knowledge-seed job. Off by default, so the core marketplace runs on its own. To turn them on, set in .env:
+# Optional AI services (profile "ai"): knowledge-db (pgvector), document-service, rag-service, agent-service
+# (LangGraph multi-agent, advisory only) and the one-shot knowledge-db-init and knowledge-seed jobs. Off by default, so the core marketplace runs on its own. To turn them on, set in .env:
 #   COMPOSE_PROFILES=ai        # starts the AI services
 #   COVERWISE_AI=true          # gateway routes /api/documents + /api/assistant; frontend shows the AI UI
 # AI_PROVIDER stays "fake" (offline, free) unless Azure OpenAI is deliberately configured.
@@ -24,6 +24,7 @@ x-service: &service
     NOTIFICATION_SERVICE_URL: http://notification-service:8008
     DOCUMENT_SERVICE_URL: http://document-service:8009
     RAG_SERVICE_URL: http://rag-service:8010
+    AGENT_SERVICE_URL: http://agent-service:8011
   depends_on:
     postgres:
       condition: service_healthy
@@ -197,6 +198,7 @@ services:
       POSTGRES_PASSWORD: ${KNOWLEDGE_DB_SUPERUSER_PASSWORD:-}   # required when the profile is on
       RAG_DB_PASSWORD: ${RAG_DB_PASSWORD:-}
       DOCUMENT_DB_PASSWORD: ${DOCUMENT_DB_PASSWORD:-}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-}
     volumes:
       - knowledgedb:/var/lib/postgresql/data   # embeddings, chunks, conversations, document metadata
       - ./scripts/db/init-knowledge-db.sh:/docker-entrypoint-initdb.d/10-init-knowledge-db.sh:ro
@@ -208,6 +210,30 @@ services:
       timeout: 5s
       retries: 30
       start_period: 120s
+
+  # One-shot, every start: runs the same idempotent init script against the running knowledge-db, so databases added
+  # in later releases (coverwise_agent) also exist on volumes created before them. Changes nothing that exists.
+  knowledge-db-init:
+    profiles: ["ai"]
+    image: pgvector/pgvector:pg16   # already pulled for knowledge-db
+    user: postgres
+    entrypoint: ["bash", "/init/init-knowledge-db.sh"]
+    environment:
+      PGHOST: knowledge-db
+      PGPASSWORD: ${KNOWLEDGE_DB_SUPERUSER_PASSWORD:-}
+      POSTGRES_USER: postgres
+      RAG_DB_PASSWORD: ${RAG_DB_PASSWORD:-}
+      DOCUMENT_DB_PASSWORD: ${DOCUMENT_DB_PASSWORD:-}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-}
+      REQUIRE_ALL_DB_PASSWORDS: "1"
+    volumes:
+      - ./scripts/db/init-knowledge-db.sh:/init/init-knowledge-db.sh:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    depends_on:
+      knowledge-db: { condition: service_healthy }
 
   ai-storage-init:   # profile "ai": same repair as storage-init, for the AI volumes
     profiles: ["ai"]
@@ -258,6 +284,21 @@ services:
       knowledge-db: { condition: service_healthy }
       ai-storage-init: { condition: service_completed_successfully }
     ports: ["8010:8010"]
+
+  # LangGraph multi-agent orchestration (KYC, fraud, claim assessment, customer support). Advisory only: read-only
+  # tools, every claim/KYC/payment decision stays with a person. Runs, review tasks and checkpoints: coverwise_agent.
+  agent-service:
+    <<: *service
+    profiles: ["ai"]
+    build: { context: ., dockerfile: services/agent-service/Dockerfile }
+    environment:
+      <<: *service-env
+      AGENT_DATABASE_URL: postgresql+psycopg://cw_agent:${AGENT_DB_PASSWORD:-}@knowledge-db:5432/coverwise_agent
+    mem_limit: 384m
+    depends_on:
+      knowledge-db: { condition: service_healthy }
+      knowledge-db-init: { condition: service_completed_successfully }
+    ports: ["8011:8011"]
 
   knowledge-seed:   # one-shot: uploads data-seed/knowledge through the gateway; skips documents already there
     profiles: ["ai"]

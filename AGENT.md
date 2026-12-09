@@ -188,3 +188,13 @@ No new paid services.
 - **AI stays fake in CI.** The live tests check `AI_PROVIDER=fake` before running. Never add Azure OpenAI keys to GitHub.
 - **No automatic deployment** to the VM or Azure without a new, explicit approval.
 - **Storage.** A new service that writes files must create its directory in the Dockerfile (owned 10001:10001, mode 0700), mount a named volume, and add that volume to `storage-init` (or `ai-storage-init`).
+
+## 21. Multi-agent AI (LangGraph agent-service, P0 2026-12-09)
+- **Advisory only.** Agents never approve or reject claims, verify or reject KYC, change policies or move money. Decisions stay on the existing admin endpoints. Do not add tools that write: the registry refuses non-GET tools and decision paths at import, and contract tests guard it.
+- **New tools** must:
+  - be registered in `services/agent-service/app/tools.py` with an agent allow-list, a scope (`admin` = internal read-only endpoint, `owner` = public endpoint with the customer's JWT), a Pydantic argument model, `bound_args` for every id, and a `project` that drops personal data;
+  - come with tests for refusal codes.
+- **New internal endpoints for agents** are read-only GETs in the owning service. They return codes and facts, never names, dates of birth, ID numbers, OCR text or files.
+- **State:** plain JSON only in `CaseState`, and every list item gets an `id` (dedup reducer). Never put tokens, secrets or raw document text in state; tokens go in the run-time `context`.
+- **Admin graphs must end in `human_review`** (interrupt). Customer views expose `reply` only.
+- **Settings:** keep `AI_PROVIDER=fake` as the default, LangSmith tracing off, and admin runs on demand.
