@@ -595,6 +595,7 @@ START → supervisor ─(case kind)→ kyc_agent ──────────�
 | Tool | Agents | Scope | Endpoint |
 |---|---|---|---|
 | `kyc_submission_summary` | KYC | admin | customer `GET /internal/customers/kyc/{id}/summary` |
+| `kyc_assessment` (P2) | KYC only | admin | customer `GET /internal/customers/kyc/{id}/assessment` (deterministic note, identity band, reasons, evidence) |
 | `customer_kyc_status` | KYC, Fraud, Claim | admin | customer `GET /internal/customers/{user_id}/kyc` |
 | `claim_review_bundle` | Claim, Fraud | admin | claims `GET /internal/claims/{id}/review-bundle` |
 | `fraud_signals` (P1) | Fraud only | admin | claims `GET /internal/claims/{id}/fraud-signals` (deterministic score, signals, evidence) |
@@ -656,3 +657,49 @@ plan <-> act  (tools: claim_review_bundle, then fraud_signals)
 **Admin UI (AI features on):** a "Fraud risk check" panel in the claim review dialog (labelled "AI suggestion · advisory") shows the band, score, explanation, each signal with points, reason and evidence, and suggested next steps. The admin runs the check on demand and closes the advisory review as "signals were relevant" / "not a concern". The claims queue gains a "High fraud risk (AI)" filter backed by `GET /agents/review-tasks?band=HIGH`. Customer pages contain no fraud wording (Vitest check).
 
 **Evaluation:** `data-seed/agents/fraud_scenarios.json` holds 32 synthetic scenarios (10 HIGH, 8 MEDIUM, 14 normal). `services/claims-service/tests/fraud_eval.py` prints a report; `test_fraud_eval.py` gates HIGH recall ≥ 0.9 and normal claims at MEDIUM or above ≤ 10%. The scenarios were written with the weights, so this checks consistency with the documented rules, not real-world accuracy.
+
+
+### 21.6 KYC Verification Agent and Admin AI review (P2, 2026-12-10)
+Advisory notes on KYC submissions for admins. **The assessment is deterministic and lives in customer-service; the agent collects, explains and routes; a person verifies or rejects through the existing KYC review endpoint.** The agent cannot call that endpoint, and customers never see a note.
+
+**Reused, unchanged:** the existing OCR and automatic checks (`kyc_ocr`, `kyc_checks.check_document`: ID patterns and check digits, document type, name and date-of-birth match against the profile, age, expiry, duplicate file and ID-number hashes). The customer KYC flow, its statuses and the admin review endpoint behave as before.
+
+**Input (read-only internal endpoint, internal token):** customer `GET /internal/customers/kyc/{submission_id}/assessment` returns `kyc_assessment.assess(summary, signals)` plus `user_id` and the overall status. `summary` is the existing masked KYC summary (finding codes, verification status, decision, history counts); `signals` are the existing KYC signals (how many *other* accounts share the ID-number hash or the file). No ID number, name, date of birth, hash or OCR text is returned.
+
+**Assessment (`customer-service/app/kyc_assessment.py`, `RULES_VERSION = "kyc-v1"`, pure, no side effects).** Every finding code from `kyc_checks` maps to a category, a plain reason, a reviewer next step and whether it is a hard failure:
+
+| Category | Codes | Hard failure |
+|---|---|---|
+| validity | `INVALID_ID_NUMBER`, `TYPE_MISMATCH`, `UNDERAGE`; `PAN_NOT_INDIVIDUAL` | yes; no |
+| expiry | `EXPIRED`; `MISSING_EXPIRY` | yes; no |
+| match | `NAME_MISMATCH`, `NAME_UNCERTAIN`, `DOB_MISMATCH`, `YEAR_OF_BIRTH_ONLY` | no |
+| duplicates | `DUPLICATE_DOCUMENT`, `ID_IN_USE`, `SAME_AS_REJECTED` | no |
+| missing | `MISSING_ID_NUMBER`, `MISSING_NAME`, `MISSING_DOB`, `PROFILE_DOB_MISSING`, `NO_TEXT`, `CHECK_FAILED` | no |
+
+- **Identity band** (duplicate-identity indicators, replacing the plan's "Fraud agent in identity mode"): HIGH if the ID number *and* the file are on other accounts, or either is and the customer already has a rejected submission; MEDIUM if either is shared, the customer has 2+ rejected submissions, or the file matches a rejected one; otherwise LOW.
+- **Status:** `CHECKS_PENDING` (automatic checks still running) and `MANUAL_CHECK` (`CHECK_FAILED` or no readable text) give no note; otherwise `ASSESSED`.
+- **Note:** `LIKELY_INVALID` if any hard failure or band HIGH; `NEEDS_ATTENTION` if any high/medium-severity reason, band MEDIUM or missing information; otherwise `LOOKS_CONSISTENT`.
+- Each reason carries code, category, severity, reason, evidence (`{type: "finding", ref: submission_id, detail: code}`) and next step. The result also lists missing information (including a document file deleted under the retention policy), recommended actions, the rules version and a disclaimer. No wording approves or rejects (test).
+
+**Agent (`agent-service`, `app/kyc.py` and `build_kyc_agent` in `app/graph.py`):**
+```
+plan <-> act  (tools: kyc_submission_summary, kyc_assessment)
+   -> assess -(pending / manual / unavailable)------------------------> finish
+            -(band MEDIUM or HIGH)-> identity_risk -> explain -> finish
+            -(band LOW: short path)---------------> explain -> finish
+finish -> assemble -> human_review (interrupt) -> resume -> record_outcome
+```
+- `assess` copies the assessment into the shared state (`kyc`) and adds one finding per reason. If the tool fails it reports `UNAVAILABLE` and falls back to the stored finding codes.
+- `identity_risk` adds the identity indicators; band HIGH sets `priority: HIGH` and a second-reviewer step.
+- `explain` uses the shared `app/explain.py` `grounded()` (also used by the Fraud agent now): fake provider → template; real model → numbered sources, `check_model_output`, `ground_answer`, template fallback on any failure.
+- The draft carries the note, band, missing information, next steps from both agents and `recommendation: null`. `record_outcome` reads the decision the admin made on the existing endpoint and stores whether the note matched.
+- LangGraph state, conditional edges, the checkpointer (SQLite natively, PostgreSQL in Compose) and the `human_review` interrupt are the P0 machinery; a paused KYC run survives a restart (test).
+
+**Tool:** `kyc_assessment` — KYC agent only, admin scope (internal token), `SubmissionArgs` (extra fields forbidden), `submission_id` bound from the case, GET only.
+
+**Admin UI (AI features on):**
+- KYC review dialog: an "AI KYC note" panel (labelled "AI suggestion · advisory") with the note, identity risk, reasons with cited findings, missing information and next steps; "Prepare AI review"; after the admin decides, "Note matched my decision" / "Note did not match". An agent-service outage shows a quiet note, never an error in the dialog.
+- New "AI review" tab: queue of advisory review tasks (KYC, claim, fraud) filterable by status (pending / resolved), kind and risk band; a detail dialog with the agent assessment and cited points, findings, supporting evidence (tool names and success only, contents stay masked), routing trace, next steps and the review outcome (matched / differed, observed decision, note). It never offers verify, approve or reject.
+- Customer KYC screens contain no note or queue wording (Vitest check).
+
+**Evaluation:** `data-seed/agents/kyc_cases.json` holds 20 synthetic cases whose OCR text runs through the real `kyc_checks` and then `kyc_assessment`. `services/customer-service/tests/kyc_eval.py` prints a report; `test_kyc_eval.py` gates agreement ≥ 0.9 with the expected note and band, no miss on likely-invalid or HIGH cases, expected codes raised, every reason explained, and no identity data in results. The cases were written with kyc-v1, so this checks consistency with the documented rules, not real-world accuracy.

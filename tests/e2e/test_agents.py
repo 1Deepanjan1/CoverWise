@@ -149,3 +149,59 @@ def test_fraud_agent_flags_a_bill_reused_by_another_customer_without_touching_th
     assert http.get(f"{API}/internal/claims/{claim['id']}/fraud-signals", headers=h).status_code in (401, 403, 404)
     mine = http.get(f"{API}/claims/{claim['id']}", headers=h).text.lower()
     assert "fraud" not in mine and "risk" not in mine
+
+
+def test_kyc_agent_notes_a_shared_id_and_waits_for_the_admin_decision(http, admin_headers):
+    """P2: two accounts submit the same PAN; the KYC agent's note flags it and a person decides on the KYC endpoint."""
+    from tests.e2e.test_kyc import _fictional_pan, _wait_checked
+
+    pan = _fictional_pan()
+    subs = []
+    for name in ("Rohan Iyer", "Rohan Iyer"):
+        _, h = register_customer(http, name)
+        assert (
+            http.put(
+                f"{API}/customers/me", headers=h, json={"full_name": name, "date_of_birth": "1991-06-12"}
+            ).status_code
+            == 200
+        )
+        card = make_pdf(["SPECIMEN - FICTIONAL", "Permanent Account Number", pan, "Name", name.upper(),
+                         "Date of Birth", "12/06/1991", f"Scan {uuid.uuid4().hex[:6]}"])  # fmt: skip
+        r = http.post(
+            f"{API}/customers/me/kyc",
+            headers=h,
+            files={"file": ("pan.pdf", card, "application/pdf")},
+            data={"doc_type": "PAN", "consent": "true"},
+        )
+        assert r.status_code == 201, r.text
+        subs.append((h, _wait_checked(http, h)["submissions"][0]["id"]))
+    h, sid = subs[1]
+
+    case = {"kind": "kyc_review", "subject_id": sid}
+    assert http.post(f"{API}/agents/cases", headers=h, json=case).status_code == 403
+    r = http.post(f"{API}/agents/cases", headers=admin_headers, json=case)
+    assert r.status_code == 202, r.text
+    run = _wait_run(http, r.json()["id"], admin_headers)
+    assert run["status"] == "WAITING_REVIEW", run
+    kyc = run["state"]["kyc"]
+    assert (kyc["status"], kyc["note"], kyc["band"]) == ("ASSESSED", "NEEDS_ATTENTION", "MEDIUM"), kyc
+    assert "ID_IN_USE" in [x["code"] for x in kyc["reasons"]]
+    assert any(s["node"] == "identity_risk" for s in run["steps"])
+    blob = str(run["state"])
+    assert pan not in blob and pan[-4:] not in blob and "Rohan" not in blob and "1991" not in blob
+    assert run["state"]["draft"]["recommendation"] is None
+
+    # the agent decided nothing; the admin decides on the existing KYC endpoint, then closes the review step
+    detail = http.get(f"{API}/customers/kyc/{sid}", headers=admin_headers).json()
+    assert detail["review_decision"] is None
+    assert http.get(f"{API}/agents/runs/{run['id']}", headers=h).status_code == 404
+    assert http.get(f"{API}/agents/review-tasks", headers=h).status_code == 403
+    queue = http.get(f"{API}/agents/review-tasks", headers=admin_headers, params={"kind": "kyc_review"}).json()
+    assert any(t["subject_id"] == sid and t["kyc_note"] == "NEEDS_ATTENTION" for t in queue)
+    decision = {"decision": "REJECTED", "note": "Same ID number as another account (fictional test)."}
+    assert http.post(f"{API}/customers/kyc/{sid}/review", headers=admin_headers, json=decision).status_code == 200
+    done = http.post(f"{API}/agents/runs/{run['id']}/resume", headers=admin_headers, json={"agreed": True})
+    assert done.status_code == 200 and done.json()["status"] == "COMPLETED", done.text
+    final = http.get(f"{API}/agents/runs/{run['id']}", headers=admin_headers).json()
+    assert final["state"]["hitl"]["observed_outcome"] == "REJECTED"
+    assert "fraud" not in http.get(f"{API}/customers/me/kyc", headers=h).text.lower()

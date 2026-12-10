@@ -295,7 +295,14 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Evaluation:** 32 synthetic scenarios (`data-seed/agents/fraud_scenarios.json`), gate test and report.
   - **Tests:** unit runner green, Vitest 79, live 166 passed.
   - **Pushed with approval** (`6e44242`, `e4b0d6c`); **CI run 7 (48488203791) green:** 14 images built and scanned, live Compose suites (fraud e2e, agents, restart recovery, core app) passed. `CI_PUBLISH=false`, nothing published.
-- [ ] P2 KYC Verification Agent + admin AI review UI.
+- [x] P2 KYC Verification Agent + Admin AI review UI (2026-12-10; local commit, not pushed, CI not run yet).
+  - **Assessment:** `customer-service/app/kyc_assessment.py` (kyc-v1), built on the existing OCR and `kyc_checks` findings: validity, expiry, name/DOB mismatches, duplicate identity (band LOW/MEDIUM/HIGH), missing information; note LOOKS_CONSISTENT / NEEDS_ATTENTION / LIKELY_INVALID, or CHECKS_PENDING / MANUAL_CHECK with no note; reasons cite findings and give next steps.
+  - **Endpoint:** customer `GET /internal/customers/kyc/{id}/assessment` (read-only, internal token, masked, no identity data). Existing KYC endpoints unchanged.
+  - **Agent:** `kyc_assessment` tool (KYC agent only); subgraph plan <-> act -> assess -> identity_risk (MEDIUM/HIGH) -> explain, with pending/manual/outage paths straight to finish; shared grounded explanation (`app/explain.py`, also used by the Fraud agent); checkpointed, stops at `human_review`, records whether the admin's decision matched. Never calls the KYC review endpoint.
+  - **Admin UI:** "AI KYC note" panel in the KYC review dialog and a new "AI review" tab (pending/resolved tasks, kind and risk filters, findings, evidence, routing, next steps, outcomes). `useFraudCheck` generalised to `useAgentCase`. Customer views unchanged.
+  - **Evaluation:** 20 synthetic cases (`data-seed/agents/kyc_cases.json`) through the real checks; agreement 0.95, gate test and report.
+  - **Fix:** review-task listing returned 500 on P0-era drafts (`"fraud": "NOT_SCORED"`), a P1 bug; regression test added.
+  - **Tests:** unit runner green (customer 76, agent 81, 120 contracts), Vitest 91, live 167 passed / 2 skipped.
 - [ ] P3 Claim Assessment Agent.
 - [ ] P4 Customer Support Agent (assistant integration, escalations).
 - [ ] P5 Multi-agent hardening, evaluations.

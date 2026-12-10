@@ -139,7 +139,8 @@ class CaseState(TypedDict, total=False):
     tool_results: Annotated[list[dict], append_unique]  # ToolResult
     evidence: Annotated[dict, merge_dict]  # evidence key -> EvidenceItem
     findings: Annotated[list[dict], append_unique]  # {agent, code, severity, message, evidence_key}
-    fraud: dict | None  # admin-only; the scorer arrives in P1
+    fraud: dict | None  # admin-only: the Fraud agent's copy of the deterministic score (P1)
+    kyc: dict | None  # admin-only: the KYC agent's copy of the deterministic assessment (P2)
     draft: dict | None  # advisory output for the human reviewer
     reply: dict | None  # customer_message: customer-safe answer
     route: dict  # last routing decision {"from", "to", "reason"}

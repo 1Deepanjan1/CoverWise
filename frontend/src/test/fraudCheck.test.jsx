@@ -5,7 +5,7 @@ import { listReviewTasks } from '../api/client.js';
 import { clearSession, saveSession } from '../api/session.js';
 import ClaimReview from '../components/admin/ClaimReview.jsx';
 import FraudCheckPanel from '../components/admin/FraudCheckPanel.jsx';
-import { useFraudCheck } from '../hooks/useFraudCheck.js';
+import { useFraudCheck } from '../hooks/useAgentCase.js';
 
 const reply = (status, body) => ({
   ok: status < 300,

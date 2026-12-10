@@ -18,7 +18,8 @@ from .state import CaseKind, ToolCall, new_id
 from .tools import CLAIM, FRAUD, KYC, SUPPORT
 
 ADVISORY_NOTE = "AI suggestion for a person to review. It does not approve, reject or verify anything."
-P0_NOTE = "Claim and KYC recommendations arrive in later phases; this draft summarises the cited evidence."
+P0_NOTE = "Claim recommendations arrive in a later phase; this draft summarises the cited evidence."
+KYC_NOTE = "The KYC note is advisory: the agent never verifies or rejects KYC; customers never see it."
 FRAUD_NOTE = "Fraud indicators are advisory: they never approve, reject or delay a claim and customers never see them."
 
 
@@ -67,12 +68,9 @@ PLAYBOOKS: dict[str, list[Step]] = {
     KYC: [
         Step("kyc_submission_summary", lambda s: {"submission_id": _subject_id(s)}, "Read the automatic check results"),
         Step(
-            "customer_kyc_status",
-            lambda s: _needs(
-                (evidence(s, "kyc_submission_summary") or {}).get("user_id"),
-                user_id=(evidence(s, "kyc_submission_summary") or {}).get("user_id"),
-            ),
-            "Compare with the customer's overall KYC status",
+            "kyc_assessment",
+            lambda s: {"submission_id": _subject_id(s)},
+            "Get the deterministic KYC assessment (validity, mismatches, expiry, duplicate identity, missing data)",
         ),
     ],
     CLAIM: [
@@ -306,6 +304,23 @@ def draft(state: dict) -> dict:
                     "evidence": evidence_key(state, "policy_wording_search"),
                 }
             )
+    kyc = state.get("kyc") or {}
+    if kind == CaseKind.KYC_REVIEW and kyc.get("status") == "ASSESSED":
+        points.append(
+            {
+                "text": f"AI KYC note (advisory): {kyc['note']}, identity risk {kyc['band']}, "
+                f"{len(kyc.get('reasons') or [])} finding(s)"
+                + (" - flagged for priority review." if kyc.get("priority") == "HIGH" else "."),
+                "evidence": kyc.get("evidence"),
+            }
+        )
+        points += [{"text": f"{r['code']}: {r['reason']}", "evidence": kyc.get("evidence")} for r in kyc["reasons"]]
+        if kyc.get("missing_information"):
+            points.append(
+                {"text": "Missing: " + ", ".join(kyc["missing_information"]) + ".", "evidence": kyc.get("evidence")}
+            )
+    elif kind == CaseKind.KYC_REVIEW and kyc.get("status") in ("CHECKS_PENDING", "MANUAL_CHECK", "UNAVAILABLE"):
+        points.append({"text": kyc["recommended_actions"][0], "evidence": kyc.get("evidence")})
     if kind == CaseKind.KYC_REVIEW:
         summary = evidence(state, "kyc_submission_summary")
         if summary:
@@ -331,11 +346,11 @@ def draft(state: dict) -> dict:
         points += [{"text": f"{s['title']}: {s['reason']}", "evidence": key} for s in fraud["signals"]]
     elif fraud.get("status") == "UNAVAILABLE":
         points.append({"text": "Fraud risk score unavailable; review manually.", "evidence": None})
-    kyc = evidence(state, "customer_kyc_status")
-    if kyc:
+    kyc_status = evidence(state, "customer_kyc_status")
+    if kyc_status:
         points.append(
             {
-                "text": f"Customer KYC status: {kyc.get('status')}.",
+                "text": f"Customer KYC status: {kyc_status.get('status')}.",
                 "evidence": evidence_key(state, "customer_kyc_status"),
             }
         )
@@ -354,8 +369,16 @@ def draft(state: dict) -> dict:
         }
         if fraud
         else None,
-        "priority": fraud.get("priority") or "NORMAL",
-        "next_steps": list(fraud.get("recommended_actions") or []),
+        "kyc": {
+            "status": kyc.get("status"),
+            "note": kyc.get("note"),
+            "band": kyc.get("band"),
+            "missing_information": kyc.get("missing_information") or [],
+        }
+        if kyc
+        else None,
+        "priority": "HIGH" if "HIGH" in (fraud.get("priority"), kyc.get("priority")) else "NORMAL",
+        "next_steps": list(fraud.get("recommended_actions") or []) + list(kyc.get("recommended_actions") or []),
         "unavailable": failed,
-        "notes": [ADVISORY_NOTE] + ([FRAUD_NOTE] if fraud else []) + [P0_NOTE],
+        "notes": [ADVISORY_NOTE] + ([FRAUD_NOTE] if fraud else []) + ([KYC_NOTE] if kyc else []) + [P0_NOTE],
     }

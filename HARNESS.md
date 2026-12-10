@@ -312,7 +312,7 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 | Scorer unit tests (each signal, bands, cap, determinism, no protected attributes, no side effects) | `cd services\claims-service; ..\..\.venv\Scripts\python.exe -m pytest -q tests` | 100 passed (incl. 7 endpoint, 5 evaluation gate) |
 | Synthetic evaluation report | `.venv\Scripts\python.exe services\claims-service\tests\fraud_eval.py` | 32 scenarios; HIGH recall 1.00 (target >= 0.90); normal at MEDIUM+ 0.00 (target <= 0.10); expected signals 1.00; every signal explained |
 | KYC-signals endpoint | `cd services\customer-service; pytest -q tests` | passed (3 new) |
-| agent-service (fraud subgraph routing, grounding, fallback, authorization, no PII in checkpoints) | `cd servicesgent-service; pytest -q tests` | 62 passed |
+| agent-service (fraud subgraph routing, grounding, fallback, authorization, no PII in checkpoints) | `cd services\agent-service; pytest -q tests` | 62 passed |
 | Frontend (panel, hook, high-risk filter, no fraud wording in customer code) | `cd frontend; npx vitest run; npx eslint src` | 79 passed; 0 errors (11 older fast-refresh warnings) |
 | Full unit runner | `GITHUB_ACTIONS=true SKIP_FRONTEND=1 bash scripts/ci/unit-tests.sh` | all suites passed, 120 offline contract tests |
 | Live, native stack | `scripts\start.ps1 -NoFrontend`, then `pytest tests` | 166 passed, 2 skipped (restart phases) |
@@ -326,3 +326,18 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 - **Images:** registry preflight passed; all 14 images built, and their layers, config and history were scanned. Publishing was skipped.
 - **Live Docker Compose tests:** passed. That includes the P1 fraud e2e (two customers share a bill: HIGH, escalated, claim unchanged, 404/403 for the customer) with the PostgreSQL checkpointer, the P0 agent tests, the paused-workflow restart check and the core suites.
 - **Evidence:** step results and annotations. Job logs need a GitHub sign-in, so per-test counts were not read.
+
+## 15. KYC Verification Agent and Admin AI review (P2, 2026-12-10)
+| Check | Command | Result (2026-12-10) |
+|---|---|---|
+| KYC assessment unit tests (notes, hard failures, mismatches, missing data, pending/manual, identity bands, every `kyc_checks` code has a rule, no approve/reject wording, pure) and the internal endpoint (token, GET only, decision unchanged, no identity data) | `cd services\customer-service; ..\..\.venv\Scripts\python.exe -m pytest -q tests` | 76 passed (27 assessment, 5 evaluation gate) |
+| Synthetic evaluation report | `.venv\Scripts\python.exe services\customer-service\tests\kyc_eval.py` | 20 cases through the real `kyc_checks`; note+band agreement 0.95 (gate >= 0.90); band 1.00; no miss on LIKELY_INVALID/HIGH; expected codes raised; every reason cited and explained |
+| agent-service (KYC routing per note and band, pending/manual paths, outage fallback, template/grounded/fallback explanations, HITL resume, restart then resume, GET only, allow-list, customers blocked, queue filters, legacy P0 drafts, no identity data in state or DBs; fraud tests unchanged) | `cd services\agent-service; ..\..\.venv\Scripts\python.exe -m pytest -q tests` | 81 passed |
+| Frontend (AI KYC note panel, AI review queue/filters/detail, hooks, no note wording in customer code; fraud panel tests unchanged) | `cd frontend; npx vitest run; npx eslint src; npm run build` | 91 passed; 0 errors (11 older fast-refresh warnings); build ok |
+| Full unit runner | `GITHUB_ACTIONS=true SKIP_FRONTEND=1 bash scripts/ci/unit-tests.sh` | all suites passed, 120 offline contract tests |
+| Live, native stack | `scripts\start.ps1 -NoFrontend`, then `pytest tests` | 167 passed, 2 skipped (restart phases) |
+
+- **Live KYC agent e2e** (`tests/e2e/test_agents.py`): two accounts submit the same fictional PAN; the admin's `kyc_review` run for the second is `NEEDS_ATTENTION` / identity MEDIUM (`ID_IN_USE`) via `identity_risk`, with no PAN, last four digits, name or date of birth in the state and `recommendation: null`. The submission stays undecided; the customer gets 403 starting a case and 404/403 on the run and the queue. The admin rejects on the existing KYC endpoint, the resume records `observed_outcome: REJECTED`.
+- **Browser check:** Admin → "AI review" lists tasks with kind, subject, AI suggestion, priority and outcome; the filters work; a resolved KYC task shows the assessment with cited points, findings, supporting evidence (tool names only), next steps and the recorded outcome. The KYC review dialog shows the "AI KYC note" panel after "Prepare AI review".
+- **Bug found by the browser check and fixed:** `GET /agents/review-tasks?status=RESOLVED` returned 500 because five P0-era drafts store `"fraud": "NOT_SCORED"` (a string); the P1 band helper assumed a dict. Regression test added (fails without the fix).
+- **Evaluation caveat:** the cases were written with kyc-v1. The one difference (K20, a name with only an initial) is kept: the existing name check accepts it, so the note is LOOKS_CONSISTENT where a reviewer might want attention.

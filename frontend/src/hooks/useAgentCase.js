@@ -5,11 +5,13 @@ const POLL_MS = 1000;
 const MAX_POLLS = 60;
 
 /**
- * Advisory fraud check for one claim (admin only): loads the latest fraud_screen run, starts a new one on
- * request and polls until it stops at human review. Never changes the claim.
+ * One advisory agent case for a subject (admin only): loads the latest run of `kind` for `subjectId`, starts a new
+ * one on request and polls until it stops at human review. It never changes the subject.
+ * kind: 'fraud_screen' (claim id) | 'kyc_review' (KYC submission id) | 'claim_review' (claim id).
  * Returns { run, loading, error, starting, start, close }.
  */
-export function useFraudCheck(claimId, { enabled = true, pollMs = POLL_MS } = {}) {
+export function useAgentCase(kind, subjectId, { enabled = true, pollMs = POLL_MS } = {}) {
+  const claimId = subjectId;
   const [state, setState] = useState({ run: null, loading: Boolean(claimId && enabled), error: null, starting: false });
   const timer = useRef(null);
   const alive = useRef(true);
@@ -37,7 +39,7 @@ export function useFraudCheck(claimId, { enabled = true, pollMs = POLL_MS } = {}
     if (!claimId || !enabled) return undefined;
     setState({ run: null, loading: true, error: null, starting: false });
     api
-      .listAgentRuns({ kind: 'fraud_screen', subjectId: claimId, limit: 1 })
+      .listAgentRuns({ kind, subjectId: claimId, limit: 1 })
       .then((runs) => {
         if (!alive.current) return;
         if (runs.length) poll(runs[0].id);
@@ -50,17 +52,17 @@ export function useFraudCheck(claimId, { enabled = true, pollMs = POLL_MS } = {}
       alive.current = false;
       clearTimeout(timer.current);
     };
-  }, [claimId, enabled, poll]);
+  }, [kind, claimId, enabled, poll]);
 
   const start = useCallback(async () => {
     setState((s) => ({ ...s, starting: true, error: null }));
     try {
-      const run = await api.startAgentCase('fraud_screen', claimId);
+      const run = await api.startAgentCase(kind, claimId);
       await poll(run.id);
     } catch (error) {
       setState((s) => ({ ...s, error, starting: false }));
     }
-  }, [claimId, poll]);
+  }, [kind, claimId, poll]);
 
   // Close the advisory review: did the reviewer find the flagged signals relevant?
   const runId = state.run?.id;
@@ -80,3 +82,9 @@ export function useFraudCheck(claimId, { enabled = true, pollMs = POLL_MS } = {}
 
   return { ...state, start, close };
 }
+
+/** Advisory fraud check for one claim (P1). */
+export const useFraudCheck = (claimId, options) => useAgentCase('fraud_screen', claimId, options);
+
+/** Advisory AI KYC note for one submission (P2). */
+export const useKycNote = (submissionId, options) => useAgentCase('kyc_review', submissionId, options);

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import * as api from '../api/client.js';
 import { ClaimsTable, PaymentsTable, PlansTable, PoliciesTable } from '../components/admin/AdminTables.jsx';
+import AiReviewDetail from '../components/admin/AiReviewDetail.jsx';
+import AiReviewQueue, { AiReviewFilters } from '../components/admin/AiReviewQueue.jsx';
 import ClaimReview from '../components/admin/ClaimReview.jsx';
 import KnowledgeBase from '../components/admin/KnowledgeBase.jsx';
 import KycQueue from '../components/admin/KycQueue.jsx';
@@ -10,7 +12,8 @@ import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components
 import { useAdminKyc } from '../hooks/useAdminKyc.js';
 import { useAsync } from '../hooks/useAsync.js';
 import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
-import { useFraudCheck } from '../hooks/useFraudCheck.js';
+import { useFraudCheck, useKycNote } from '../hooks/useAgentCase.js';
+import { useAiReview } from '../hooks/useAiReview.js';
 import { aiFeaturesEnabled } from '../utils/features.js';
 import { formatCurrency } from '../utils/format.js';
 import { KYC_FILTERS, KYC_SIMULATED_NOTICE } from '../utils/kyc.js';
@@ -23,7 +26,8 @@ const TABS = [
   ['policies', 'Policies'],
   ['payments', 'Payments'],
   ['knowledge', 'Knowledge base'],
-].filter(([id]) => id !== 'knowledge' || aiFeaturesEnabled());
+  ['ai', 'AI review'],
+].filter(([id]) => !['knowledge', 'ai'].includes(id) || aiFeaturesEnabled());
 const INDEXING = ['QUEUED', 'PROCESSING'];
 const HIGH_RISK = 'HIGH_RISK'; // claims whose open advisory review has a HIGH fraud band (AI features only)
 const CLAIM_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'].concat(aiFeaturesEnabled() ? [HIGH_RISK] : []);
@@ -51,6 +55,9 @@ export default function Admin() {
   const [claimFilter, setClaimFilter] = useState('');
   const [kycOpened, setKycOpened] = useState(false); // KYC data is loaded only once its tab is opened
   const kyc = useAdminKyc(kycOpened);
+  const [aiOpened, setAiOpened] = useState(false); // the AI review queue loads once its tab is opened
+  const ai = useAiReview(aiOpened);
+  const kycNote = useKycNote(kyc.selectedId, { enabled: aiFeaturesEnabled() });
   const plans = useAsync(api.adminListPlans, []);
   const providers = useAsync(api.getProviders, []);
   const claims = useAsync(() => loadClaims(claimFilter), [claimFilter]);
@@ -164,7 +171,7 @@ export default function Admin() {
       </div>
       <div className="tabs" role="tablist" aria-label="Admin sections">
         {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} className="tab" onClick={() => { setTab(id); if (id === 'kyc') setKycOpened(true); }}>
+          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} className="tab" onClick={() => { setTab(id); if (id === 'kyc') setKycOpened(true); if (id === 'ai') setAiOpened(true); }}>
             {label}
           </button>
         ))}
@@ -257,10 +264,24 @@ export default function Admin() {
             )}
           </AsyncView>
         )}
+
+        {tab === 'ai' && (
+          <>
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <h2 style={{ margin: 0 }}>AI review</h2>
+              <span className="small muted">Advisory suggestions from the KYC, claim and fraud agents. You decide.</span>
+            </div>
+            <AiReviewFilters filters={ai.filters} onFilter={ai.setFilter} />
+            <AsyncView state={ai.list} loadingLabel="Loading review tasks…" empty={<EmptyState title="No review tasks here" message="Prepare an AI review from a KYC submission or a claim, or try another filter." />}>
+              {(list) => <AiReviewQueue tasks={list} onOpen={ai.open} />}
+            </AsyncView>
+          </>
+        )}
       </section>
 
       {editing && <PlanEditor plan={editing === 'new' ? null : editing} providers={providers.data || []} onSave={savePlan} onClose={() => setEditing(null)} />}
-      {kyc.selectedId && <KycReview state={kyc.detail} actions={kyc.actions} onClose={kyc.close} />}
+      {kyc.selectedId && <KycReview state={kyc.detail} actions={kyc.actions} onClose={kyc.close} kycNote={aiFeaturesEnabled() ? kycNote : undefined} />}
+      {ai.selected && <AiReviewDetail task={ai.selected} detail={ai.detail} onClose={ai.close} onDismiss={ai.closeDialog} />}
       {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} documents={reviewDocs} documentActions={documentActions} fraudCheck={aiFeaturesEnabled() ? fraudCheck : undefined} />}
     </div>
   );

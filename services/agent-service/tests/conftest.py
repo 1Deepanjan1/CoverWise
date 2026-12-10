@@ -85,6 +85,7 @@ class FakeServices:
             },
         }
         self.fraud: dict[int, dict] = {}  # per-test overrides of the scorer's result
+        self.assessments: dict[int, dict | Exception] = {}  # per-test overrides of the KYC assessment
         self.kyc = {
             31: {
                 "id": 31,
@@ -150,6 +151,47 @@ class FakeServices:
             "disclaimer": "Advisory risk indicators for a reviewer.",
         }  # fmt: skip
 
+    def kyc_assessment(self, sid):
+        """What customer-service's deterministic KYC assessment returns (shape of app/kyc_assessment.py)."""
+        override = self.assessments.get(sid)
+        if isinstance(override, Exception):
+            raise override
+        if override is not None:
+            return override
+        sub = self.kyc[sid]
+        return {
+            "submission_id": sid,
+            "user_id": sub["user_id"],
+            "doc_type": sub["doc_type"],
+            "verification_status": sub["verification_status"],
+            "review_decision": sub["review_decision"],
+            "status": "ASSESSED",
+            "note": "NEEDS_ATTENTION",
+            "identity": {"band": "LOW", "reasons": [], "signals_available": True},
+            "reasons": [
+                {
+                    "code": "NAME_MISMATCH",
+                    "category": "match",
+                    "severity": "high",
+                    "hard_failure": False,
+                    "reason": "The name on the document does not match the profile name.",
+                    "evidence": [{"type": "finding", "ref": sid, "detail": "NAME_MISMATCH"}],
+                    "next_step": "Compare the name on the image with the profile; ask about name changes or spelling.",
+                }
+            ],
+            "missing_information": [],
+            "categories": ["match"],
+            "recommended_actions": [
+                "Confirm each listed item on the document image before deciding.",
+                "Compare the name on the image with the profile; ask about name changes or spelling.",
+                "This note is advisory: decide on the evidence with the existing KYC review.",
+            ],
+            "rules_version": "kyc-v1",
+            "advisory": True,
+            "disclaimer": "Advisory note from automatic checks.",
+            "overall_status": "UNDER_REVIEW",
+        }
+
     def bundle(self, claim_id):
         c = self.claims[claim_id]
         return {
@@ -196,6 +238,11 @@ class FakeServices:
                 return self.bundle(cid)
             if parts[:2] == ["internal", "policies"]:
                 return self.policies[int(parts[2])]
+            if parts[:3] == ["internal", "customers", "kyc"] and parts[4] == "assessment":
+                sid = int(parts[3])
+                if sid not in self.kyc:
+                    raise ApiError(404, "KYC submission not found")
+                return self.kyc_assessment(sid)
             if parts[:3] == ["internal", "customers", "kyc"]:
                 sid = int(parts[3])
                 if sid not in self.kyc:

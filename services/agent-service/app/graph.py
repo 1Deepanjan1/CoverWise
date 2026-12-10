@@ -12,6 +12,8 @@ calls, the executor authorises and runs them, and the loop continues until the p
 run's budget is used up. The fraud_agent adds its own routing after the loop:
     plan <-> act -> score -(scored?)-> explain -(HIGH band?)-> escalate -> finish
 (the score comes from claims-service's deterministic rules; explain never adds facts; escalate is advisory).
+The kyc_agent does the same with customer-service's KYC assessment:
+    plan <-> act -> assess -(pending/manual?)-> finish | -(duplicate identity?)-> identity_risk -> explain -> finish
 All agents read and write the same shared state (state.CaseState). Checkpoints are written
 after every step, so a run that stops at human_review survives restarts and resumes where it left off.
 """
@@ -31,7 +33,7 @@ from sqlalchemy import select
 
 from coverwise_common.text import clean_text
 
-from . import agents, fraud, tools
+from . import agents, fraud, kyc, tools
 from .checkpoint import get_checkpointer
 from .database import database
 from .models import AgentStep, ReviewTask
@@ -202,8 +204,8 @@ def build_agent(agent: str, finish: Callable[[CaseState], dict]):
 
 
 # ---------------------------------------------------------------- Fraud Detection Agent (P1)
-def _route(to: str, reason: str) -> dict:
-    route = {"id": new_id(), "from": FRAUD, "to": to, "reason": reason}
+def _route(to: str, reason: str, agent: str = FRAUD) -> dict:
+    route = {"id": new_id(), "from": agent, "to": to, "reason": reason}
     return {"route": route, "trace": [route]}
 
 
@@ -263,7 +265,69 @@ def build_fraud_agent():
 
 
 def _finish_kyc(state: CaseState) -> dict:
-    return {"findings": agents.kyc_findings(state)}
+    route = {"id": new_id(), "from": KYC, "to": "assemble", "reason": "KYC assessment complete; back to the case"}
+    return {"route": route, "trace": [route]}
+
+
+# ---------------------------------------------------------------- KYC Verification Agent (P2)
+def kyc_assess(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Reads the deterministic assessment into the shared state and routes on it (no LLM)."""
+    result = kyc.assess(state)
+    status, band = result["status"], result.get("band")
+    if status == "CHECKS_PENDING":
+        update = _route("finish", "automatic checks still running: no note yet, recheck later", KYC)
+    elif status in ("MANUAL_CHECK", "UNAVAILABLE"):
+        update = _route("finish", f"manual check needed ({result.get('error') or status})", KYC)
+    elif band in ("MEDIUM", "HIGH"):
+        update = _route("identity_risk", f"duplicate identity indicators: band {band}", KYC)
+    else:
+        update = _route("explain", f"note {result['note']}, identity risk LOW: short path", KYC)
+    # the stored check findings stand in only when no assessment is available
+    found = kyc.findings(result) if result["status"] != "UNAVAILABLE" else agents.kyc_findings(state)
+    return {"kyc": result, "findings": found, **update}
+
+
+def after_kyc_assess(state: CaseState) -> str:
+    current = state.get("kyc") or {}
+    if current.get("status") != "ASSESSED":
+        return "finish"
+    return "identity_risk" if current.get("band") in ("MEDIUM", "HIGH") else "explain"
+
+
+def kyc_identity_risk(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Mandatory for duplicate identity indicators. Advisory: priority flag and a fraud-screen suggestion only."""
+    updated = kyc.identity_risk(state["kyc"])
+    reason = "priority review requested (advisory)" if updated["priority"] == "HIGH" else "identity risk recorded"
+    return {"kyc": updated, **_route("explain", reason, KYC)}
+
+
+def kyc_explain(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    current = state["kyc"]
+    return {"kyc": {**current, "explanation": kyc.explain(current)}, **_route("finish", "note explained", KYC)}
+
+
+def build_kyc_agent():
+    """plan <-> act (evidence) -> assess -(pending/manual?)-> finish
+    -(duplicate identity?)-> identity_risk -> explain -> finish
+    -(otherwise)-> explain -> finish"""
+    plan_node, act_node, after_plan = _loop_nodes(KYC, "assess")
+    graph = StateGraph(CaseState, context_schema=AgentContext)
+    graph.add_node("plan", audited("plan", KYC)(plan_node))
+    graph.add_node("act", audited("act", KYC)(act_node))
+    graph.add_node("assess", audited("assess", KYC)(kyc_assess))
+    graph.add_node("identity_risk", audited("identity_risk", KYC)(kyc_identity_risk))
+    graph.add_node("explain", audited("explain", KYC)(kyc_explain))
+    graph.add_node("finish", audited("finish", KYC)(_finish_node(KYC, _finish_kyc)))
+    graph.add_edge(START, "plan")
+    graph.add_conditional_edges("plan", after_plan, {"act": "act", "assess": "assess"})
+    graph.add_edge("act", "plan")
+    graph.add_conditional_edges(
+        "assess", after_kyc_assess, {"identity_risk": "identity_risk", "explain": "explain", "finish": "finish"}
+    )
+    graph.add_edge("identity_risk", "explain")
+    graph.add_edge("explain", "finish")
+    graph.add_edge("finish", END)
+    return graph.compile(name=KYC)
 
 
 def _finish_claim(state: CaseState) -> dict:
@@ -411,7 +475,7 @@ def record_outcome(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
 def build_graph(checkpointer=None):
     graph = StateGraph(CaseState, context_schema=AgentContext)
     graph.add_node("supervisor", audited("supervisor")(supervisor))
-    graph.add_node(KYC, build_agent(KYC, _finish_kyc))
+    graph.add_node(KYC, build_kyc_agent())
     graph.add_node(CLAIM, build_agent(CLAIM, _finish_claim))
     graph.add_node(FRAUD, build_fraud_agent())
     graph.add_node(SUPPORT, build_agent(SUPPORT, _finish_support))

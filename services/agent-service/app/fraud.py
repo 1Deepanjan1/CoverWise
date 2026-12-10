@@ -11,13 +11,11 @@
             the claim keeps its status, and a person decides on the existing claims endpoint.
 """
 
-import logging
-
 from .agents import evidence, evidence_key
+from .explain import grounded
 from .state import new_id
 from .tools import FRAUD
 
-logger = logging.getLogger("agent.fraud")
 SOURCE = "fraud_signals"
 BANDS = ("LOW", "MEDIUM", "HIGH")
 UNAVAILABLE_ACTION = "The fraud score is unavailable right now: review the documents and claim history manually."
@@ -108,42 +106,13 @@ def _sources(fraud: dict) -> dict[int, str]:
     return sources
 
 
-def _messages(sources: dict[int, str]) -> list[dict]:
-    blocks = "\n".join(f'<document index="{i}" title="signal {i}">{text}</document>' for i, text in sources.items())
-    question = "Explain to the reviewer why this claim has this fraud risk band."
-    user = f"{blocks}\nQUESTION: {question}"
-    return [{"role": "system", "content": EXPLAIN_SYSTEM}, {"role": "user", "content": user}]
-
-
 def explain(fraud: dict, model=None) -> dict:
     """Plain-language explanation. `model` (a coverwise_ai ChatModel) is used only when given or when a real AI
-    provider is configured; its output is kept only where it is grounded in the signals."""
-    fallback = {"text": template(fraud), "explained_by": "template", "dropped_sentences": 0}
+    provider is configured; its output is kept only where it is grounded in the signals (app/explain.py)."""
     if fraud.get("status") != "SCORED" or not fraud.get("signals"):
-        return fallback
-    if model is None:
-        from coverwise_ai import settings as ai_settings
-
-        if ai_settings.provider() == "fake":
-            return fallback  # default: no model call, no cost
-        from coverwise_ai.chat import get_chat_model
-
-        model = get_chat_model()
-    from coverwise_ai.grounding import ground_answer
-    from coverwise_ai.guardrails import check_model_output
-
-    sources = _sources(fraud)
-    try:
-        answer = model.complete(_messages(sources), max_tokens=400)
-    except Exception as exc:  # noqa: BLE001 - budget, network or provider errors: the template is always available
-        logger.warning("fraud_explain_failed", extra={"error": type(exc).__name__})
-        return {**fallback, "model_error": type(exc).__name__}
-    if not check_model_output(answer).allowed:
-        return {**fallback, "model_error": "OUTPUT_BLOCKED"}
-    report = ground_answer(answer, sources)
-    if not report.answer.strip():
-        return {**fallback, "dropped_sentences": report.dropped, "model_error": "NOT_GROUNDED"}
-    return {"text": report.answer, "explained_by": "model", "dropped_sentences": report.dropped}
+        return {"text": template(fraud), "explained_by": "template", "dropped_sentences": 0}
+    question = "Explain to the reviewer why this claim has this fraud risk band."
+    return grounded(EXPLAIN_SYSTEM, _sources(fraud), question, template(fraud), model)
 
 
 def escalation(fraud: dict) -> dict:

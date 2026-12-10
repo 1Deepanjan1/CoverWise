@@ -234,6 +234,17 @@ REGISTRY = ToolRegistry(
             bound_args=("submission_id",),
         ),
         Tool(
+            "kyc_assessment",
+            "Deterministic, advisory assessment of one KYC submission from its stored checks: note, identity-risk "
+            "band, reasons cited to finding codes, missing information and next steps. No identity data.",
+            frozenset({KYC}),
+            "admin",
+            "customer",
+            "/internal/customers/kyc/{submission_id}/assessment",
+            SubmissionArgs,
+            bound_args=("submission_id",),
+        ),
+        Tool(
             "customer_kyc_status",
             "A customer's overall KYC status only (NOT_SUBMITTED, PENDING, UNDER_REVIEW, VERIFIED, REJECTED).",
             frozenset({KYC, FRAUD, CLAIM}),

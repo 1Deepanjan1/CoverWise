@@ -115,7 +115,7 @@ def test_a_waiting_run_survives_a_restart(client, services):
 def test_kyc_and_fraud_cases_route_to_their_own_agents(client, services):
     kyc = start(client, "kyc_review", 31)
     assert kyc["state"]["completed_agents"] == ["kyc_agent"]
-    assert sorted(kyc["state"]["evidence"]) == ["customer_kyc_status:5", "kyc_submission_summary:31"]
+    assert sorted(kyc["state"]["evidence"]) == ["kyc_assessment:31", "kyc_submission_summary:31"]
     fraud = start(client, "fraud_screen", 12)
     assert fraud["state"]["completed_agents"] == ["fraud_agent"] and fraud["status"] == "WAITING_REVIEW"
     assert sorted(fraud["state"]["evidence"]) == ["claim_review_bundle:12", "fraud_signals:12"]

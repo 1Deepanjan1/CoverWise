@@ -4,25 +4,27 @@ import { formatDate, formatDateTime } from '../../utils/format.js';
 import { KYC_SIMULATED_NOTICE, kycDocTypeLabel } from '../../utils/kyc.js';
 import StatusBadge from '../StatusBadge.jsx';
 import { Alert, AsyncView, Button, ErrorMessage, FormField, Modal } from '../ui.jsx';
+import KycAiNotePanel from './KycAiNotePanel.jsx';
 import KycDetails from './KycDetails.jsx';
 
 /**
  * Admin review panel for one KYC submission. `state` is the useAsync() detail result owned by the page;
- * `actions` = {review(sub, decision, note), recheck(sub), download(sub)}.
+ * `actions` = {review(sub, decision, note), recheck(sub), download(sub)}. `kycNote` (useKycNote result, AI features only)
+ * adds the advisory AI KYC note; it never decides.
  */
-export default function KycReview({ state, actions, onClose }) {
+export default function KycReview({ state, actions, onClose, kycNote }) {
   const title = state.data ? `Simulated KYC review — ${state.data.customer_name || state.data.customer_email}` : 'Simulated KYC review';
   return (
     <Modal title={title} onClose={onClose}>
       <p className="small muted">{KYC_SIMULATED_NOTICE}</p>
       <AsyncView state={state} loadingLabel="Loading submission…" isEmpty={(d) => !d}>
-        {(sub) => <KycReviewBody sub={sub} actions={actions} />}
+        {(sub) => <KycReviewBody sub={sub} actions={actions} kycNote={kycNote} />}
       </AsyncView>
     </Modal>
   );
 }
 
-function KycReviewBody({ sub, actions }) {
+function KycReviewBody({ sub, actions, kycNote }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState(null);
   const [rejecting, setRejecting] = useState(false);
@@ -82,6 +84,7 @@ function KycReviewBody({ sub, actions }) {
       {checking && <Alert tone="info"><p>Automatic checks are still running. You can decide once they finish.</p></Alert>}
 
       <KycDetails sub={sub} />
+      {kycNote && <KycAiNotePanel check={kycNote} decided={decided} />}
 
       {decided && (
         <p className="small doc-note">

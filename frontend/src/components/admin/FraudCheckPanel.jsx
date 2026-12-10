@@ -1,4 +1,5 @@
-import { Alert, Badge, Button, ErrorMessage } from '../ui.jsx';
+import { Alert, Badge, Button } from '../ui.jsx';
+import { AiUnavailable } from './agentUi.jsx';
 
 const BAND_TONES = { HIGH: 'danger', MEDIUM: 'warning', LOW: 'success' };
 const OPEN = ['RUNNING', 'WAITING_REVIEW'];
@@ -77,7 +78,7 @@ export default function FraudCheckPanel({ check }) {
       <p className="small muted">
         Advisory only: it never approves, rejects or delays a claim, customers never see it, and the decision is yours.
       </p>
-      <ErrorMessage error={error} />
+      <AiUnavailable error={error} />
       <div className="row">
         {!open && (
           <Button size="sm" variant="secondary" onClick={start} loading={starting} disabled={loading || starting}>

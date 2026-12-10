@@ -156,8 +156,16 @@ def resume_run(
     return _run_out(updated)
 
 
+def _section(task: ReviewTask, key: str) -> dict:
+    """One agent's block of the advisory draft. P0 drafts stored plain strings here (e.g. "fraud": "NOT_SCORED")."""
+    advisory = task.advisory if isinstance(task.advisory, dict) else {}
+    value = advisory.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _risk_band(task: ReviewTask) -> str | None:
-    return ((task.advisory or {}).get("fraud") or {}).get("band")
+    """The fraud band (claims) or the duplicate-identity band (KYC) of the advisory draft."""
+    return _section(task, "fraud").get("band") or _section(task, "kyc").get("band")
 
 
 @router.get("/review-tasks")
@@ -186,6 +194,7 @@ def review_tasks(
             "agreed": t.agreed,
             "observed_outcome": t.observed_outcome,
             "risk_band": _risk_band(t),
+            "kyc_note": _section(t, "kyc").get("note"),
             "priority": (t.advisory or {}).get("priority") or "NORMAL",
             "created_at": t.created_at.isoformat() if t.created_at else None,
         }

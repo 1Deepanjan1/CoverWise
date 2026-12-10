@@ -62,7 +62,7 @@ def test_agent_code_never_calls_write_methods_directly():
 
 def test_allow_lists_and_model_tool_specs_follow_agent_roles():
     names = {agent: {t.name for t in tools.REGISTRY.for_agent(agent)} for agent in tools.REGISTRY_AGENTS}
-    assert names["kyc_agent"] == {"kyc_submission_summary", "customer_kyc_status"}
+    assert names["kyc_agent"] == {"kyc_submission_summary", "kyc_assessment", "customer_kyc_status"}
     assert names["support_agent"] == {"my_claims", "my_claim", "my_kyc", "my_policies"}
     assert not names["support_agent"] & (names["claim_agent"] | names["kyc_agent"] | names["fraud_agent"])
     spec = tools.REGISTRY.specs("claim_agent")

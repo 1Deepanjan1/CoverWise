@@ -1,6 +1,8 @@
 # CoverWise: multi-agent AI with LangGraph (implementation plan)
 
-*Drafted 2026-12-09 on `feature/enterprise-ai` (`main` = `555c03c`, CI/CD green, `CI_PUBLISH=true`). **Approved 2026-12-09. P0 on `main` (CI run 6 green). P1 Fraud Detection Agent implemented (local commit, not pushed); P2+ not started.** See ARCHITECTURE §21 for what was built.
+*Drafted 2026-12-09 on `feature/enterprise-ai` (`main` = `555c03c`, CI/CD green, `CI_PUBLISH=true`). **Approved 2026-12-09. P0 on `main` (CI run 6 green). P1 Fraud Detection Agent on `main` (CI run 7 green). P2 KYC Verification Agent and Admin AI review implemented (local commit, not pushed); P3+ not started.** See ARCHITECTURE §21 for what was built.
+
+**P2 deviations:** the KYC agent's `identity_risk` step uses deterministic duplicate-identity bands from the KYC signals instead of calling the Fraud subgraph in identity mode, and there is no automatic re-poll for pending checks (the run finishes with "recheck later" and the admin prepares it again).
 
 **P0 deviations from this plan:**
 - The `coverwise_agent` database lives in the AI profile's knowledge-db, not the main PostgreSQL. The idempotent `knowledge-db-init` job covers existing volumes.

@@ -39,7 +39,7 @@ from coverwise_common.security import CurrentUser, get_current_user, require_adm
 from coverwise_common.text import clean_text
 from coverwise_common.uploads import MAX_FILE_BYTES, validate_upload
 
-from . import kyc_checks
+from . import kyc_assessment, kyc_checks
 from .database import database
 from .models import Customer, KycSubmission
 
@@ -451,6 +451,10 @@ def internal_kyc_signals(user_id: int, db: Session = Depends(database.session)):
     Never says which other accounts share a document or ID number (only how many), and returns no document data,
     names, numbers or hashes.
     """
+    return _kyc_signals(db, user_id)
+
+
+def _kyc_signals(db: Session, user_id: int) -> dict:
     subs = _submissions(db, user_id)
     latest = subs[-1] if subs else None
     hashes = {s.id_number_hash for s in subs if s.id_number_hash}
@@ -496,6 +500,10 @@ def internal_kyc_summary(submission_id: int, db: Session = Depends(database.sess
     sub = db.get(KycSubmission, submission_id)
     if sub is None:
         raise ApiError(404, "KYC submission not found")
+    return _kyc_summary(db, sub)
+
+
+def _kyc_summary(db: Session, sub: KycSubmission) -> dict:
     extracted = sub.extracted or {}
     subs = _submissions(db, sub.user_id)
     return {
@@ -530,3 +538,18 @@ def internal_kyc_summary(submission_id: int, db: Session = Depends(database.sess
             subs[-1].verification_status if subs else None, subs[-1].review_decision if subs else None
         ),
     }
+
+
+@internal.get("/kyc/{submission_id}/assessment")
+def internal_kyc_assessment(submission_id: int, db: Session = Depends(database.session)):
+    """Deterministic, advisory assessment of one submission for the KYC agent (kyc_assessment.assess).
+
+    Built from the stored check results and duplicate counts only: no file, OCR text, name, date of birth or ID number,
+    masked or not, and nothing that identifies another account. Read-only; the decision stays on the review endpoint.
+    """
+    sub = db.get(KycSubmission, submission_id)
+    if sub is None:
+        raise ApiError(404, "KYC submission not found")
+    summary = _kyc_summary(db, sub)
+    result = kyc_assessment.assess(summary, _kyc_signals(db, sub.user_id))
+    return {**result, "user_id": sub.user_id, "overall_status": summary["overall_status"]}
