@@ -305,13 +305,16 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Tests:** unit runner green (customer 76, agent 81, 120 contracts), Vitest 91, live 167 passed / 2 skipped; customer 77 after the wording fix.
   - **Pushed with approval** (`6b4f2a3`, `3539ba8`, `88ccc6c`); **CI run 8 (48539128978) green:** 14 images built and scanned, live Compose suites (KYC e2e, fraud e2e, agents, restart recovery, core app) passed. `CI_PUBLISH=false`, nothing published.
   - **Identity band NOT_CHECKED** (local): an unreadable ID number no longer shows LOW identity risk; reason and next step explain the incomplete check; UI badge, panel note and filter; regression tests and 3 new evaluation cases.
-- [x] P3 Claim Assessment Agent (2026-12-10; local commit, not pushed).
+- [x] P3 Claim Assessment Agent (2026-12-10; on `main` since run 9, which failed on one live test, see below).
   - **Rules:** `claims-service/app/claim_assessment.py` (claim-v1): policy validity, cover and eligibility (claim type, health waiting period, early life claims, possible exclusions), amounts (sum insured, billed total, co-payment, deductible) and evidence (required documents, unreadable/rejected/inconsistent documents, late submission); suggestion LIKELY_PAYABLE / NEEDS_INFORMATION / LIKELY_NOT_PAYABLE with a payable range and steps.
   - **Endpoint:** claims `GET /internal/claims/{id}/assessment` (read-only, internal token, no names, description never returned); catalog plan terms via `GET /plans/{id}`.
   - **Agent:** `claim_assessment` tool; one `policy_wording_search` per topic; citations only from matching sections; the Fraud agent nested in the claim subgraph; quality gate that only lowers; grounded explanation with template fallback; stops at `human_review`, records the admin's decision; review tasks carry `claim_suggestion`.
   - **Admin UI:** "AI claim assessment" panel in claim review; claim suggestion in the AI review queue and full assessment in its detail. Customer views unchanged.
   - **Evaluation:** 22 synthetic claims through the real document checks and rules, then the agent stage over the published wording: agreement 1.00 (rules and final), 85 citations all valid.
   - **Tests:** unit runner green (claims 123, agent 106, 120 contracts), Vitest 102, live 167 passed / 2 skipped.
+  - **Pushed with approval** (`92e7e2e`, `b484c5e`, `44b561e`); **CI run 9 (48579365267) failed:** unit tests and the 14 image builds and scans passed; one live test (`test_cross_customer_isolation`, `KeyError: 'id'`) failed, so the restart/checkpoint-recovery phase did not run. `CI_PUBLISH=false`, nothing published.
+  - **Run 9 investigation** (local, HARNESS §16): no root cause found; a policy-number clash is possible (~1 in 30,000 per run) but not shown, so no retry was added. Diagnostics added: status and error envelope in the test's assertion messages, a `policy_create_conflict` log with evidence fields, and sanitized service-log annotations when the live suite fails. Policy-service 10 tests, 123 contracts, live 170 passed / 2 skipped.
+- [ ] Re-run CI after the run 9 diagnostics are pushed (needs approval).
 - [ ] P4 Customer Support Agent (assistant integration, escalations).
 - [ ] P5 Multi-agent hardening, evaluations.
 - [ ] P6 (gated G2/G3) Azure OpenAI.

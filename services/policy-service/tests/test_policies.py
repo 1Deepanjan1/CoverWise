@@ -82,3 +82,19 @@ def test_ownership_and_admin(client, fake):
     assert all(x["user_id"] == 5 for x in client.get("/policies", headers=H).json())
     assert client.get("/policies/admin/all", headers=H).status_code == 403
     assert client.get("/policies/admin/all", headers=auth_header(1, "admin")).status_code == 200
+
+
+def test_policy_number_clash_is_logged_with_evidence(client, fake, monkeypatch, caplog):
+    """CI run 9 investigation: a clash on the unique policy_number (not the quote) is logged so it can be told apart
+    from a real duplicate-quote conflict. The uniqueness constraint still holds: no second policy gets the number."""
+    from app import routes
+
+    monkeypatch.setattr(routes, "_policy_number", lambda category: "CW-HLT-2026-ABC123")
+    assert _buy(client, fake).status_code == 201
+    with caplog.at_level("WARNING", logger="policy"):
+        r = _buy(client, fake)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "CONFLICT", r.text
+    record = next(x for x in caplog.records if x.getMessage() == "policy_create_conflict")
+    assert record.policy_number_taken is True and record.quote_policy_exists is False
+    numbers = [p["policy_number"] for p in client.get("/policies", headers=H).json()]
+    assert numbers.count("CW-HLT-2026-ABC123") == 1

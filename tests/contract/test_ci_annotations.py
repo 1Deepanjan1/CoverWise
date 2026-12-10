@@ -138,12 +138,75 @@ def test_cli_never_fails_the_caller(tmp_path):
     assert run_cli(["junit", str(bad)], True).returncode == 0
 
 
+COMPOSE_LOGS = "\n".join(
+    [
+        'policy-service-1  | {"level": "INFO", "service": "policy", "msg": "request", "path": "/policies",'
+        ' "status": 201}',
+        'policy-service-1  | {"level": "WARNING", "service": "policy", "msg": "policy_create_conflict",'
+        ' "quote_policy_exists": false, "policy_number_taken": true, "insured_name": "Asha Verma"}',
+        'quote-service-1   | {"level": "WARNING", "service": "quote", "msg": "upstream_unreachable",'
+        ' "target": "catalog", "path": "/internal/plans/3", "error": "ReadTimeout"}',
+        'quote-service-1   | {"level": "WARNING", "service": "quote", "msg": "upstream_unreachable",'
+        ' "target": "catalog", "path": "/internal/plans/3", "error": "ReadTimeout"}',
+        'api-gateway-1     | {"level": "INFO", "service": "gateway", "msg": "request", "path": "/api/quotes",'
+        ' "status": 502, "request_id": "abc"}',
+        f'auth-service-1    | {{"level": "ERROR", "service": "auth", "msg": "login {FAKE_PASSWORD} failed"}}',
+        "claims-service-1  | Traceback (most recent call last):",
+        "claims-service-1  | not json, ignored",
+    ]
+)
+
+
+def test_log_summary_counts_only_warnings_errors_and_5xx_with_allow_listed_fields():
+    items = annotate.log_summary(COMPOSE_LOGS)
+    text = " ".join(items)
+    assert "quote: upstream_unreachable (target=catalog, path=/internal/plans/3, error=ReadTimeout) x2" in items
+    assert "policy: policy_create_conflict (quote_policy_exists=False, policy_number_taken=True) x1" in items
+    assert "gateway: 5xx (path=/api/quotes, status=502) x1" in items
+    assert "claims-service-1: traceback x1" in items
+    assert "status=201" not in text and "not json" not in text
+    assert "Asha" not in text and "abc" not in text  # fields outside the allow-list never appear
+    assert items.index("gateway: 5xx (path=/api/quotes, status=502) x1") < items.index(
+        "quote: upstream_unreachable (target=catalog, path=/internal/plans/3, error=ReadTimeout) x2"
+    )  # errors and 5xx first
+
+
+def test_cli_logs_annotation_is_sanitized_and_bounded(env_file, tmp_path):
+    logs = tmp_path / "logs.txt"
+    logs.write_text(COMPOSE_LOGS + "\n" * 3, encoding="utf-8")
+    proc = run_cli(["--env-file", str(env_file), "logs", str(logs)], True)
+    lines = proc.stdout.strip().splitlines()
+    assert proc.returncode == 0 and 1 <= len(lines) <= annotate.LOG_ANNOTATIONS
+    assert all(x.startswith("::error title=Service warnings and errors during the live tests::") for x in lines)
+    assert FAKE_PASSWORD not in proc.stdout and "*** failed" in proc.stdout
+    empty = tmp_path / "empty.txt"
+    empty.write_text("", encoding="utf-8")
+    assert "no warnings, errors or 5xx" in run_cli(["--env-file", str(env_file), "logs", str(empty)], True).stdout
+
+
+def test_live_assertion_messages_say_what_came_back_without_secrets():
+    import httpx
+
+    from tests.conftest import describe
+
+    req = httpx.Request("POST", "http://gw/api/policies?token=x", headers={"Authorization": f"Bearer {FAKE_JWT}"})
+    err = {"error": {"code": "CONFLICT", "message": "A policy for this quote already exists", "request_id": "r1"}}
+    text = describe(httpx.Response(409, json=err, request=req))
+    assert text == (
+        "POST /api/policies -> HTTP 409 code=CONFLICT message=A policy for this quote already exists request_id=r1"
+    )
+    assert describe(httpx.Response(502, text="<html>bad gateway</html>", request=req)).endswith("(no error envelope)")
+    ok = describe(httpx.Response(200, json={"id": 1, "insured_name": "Asha Verma"}, request=req))
+    assert "Asha" not in ok and FAKE_JWT not in text and "token" not in text
+
+
 def test_ci_scripts_use_the_sanitizer():
     live = (ROOT / "scripts/ci/live-tests.sh").read_text(encoding="utf-8")
     unit = (ROOT / "scripts/ci/unit-tests.sh").read_text(encoding="utf-8")
     lib = (ROOT / "scripts/deploy/lib.sh").read_text(encoding="utf-8")
     assert 'annotate error --title "Live Docker Compose tests"' in live
     assert "--junitxml" in live and 'annotate junit "$JUNIT"' in live
+    assert 'annotate logs "$LOGS"' in live
     assert "--junitxml" in unit and "annotate.py" in unit and "--output-format" in unit
     assert 'GITHUB_ACTIONS:-}" == "true"' in lib and "annotate.py" in lib
     for text in (live, unit, lib):  # no raw, unsanitized error text from logs or .env

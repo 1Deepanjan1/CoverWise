@@ -72,6 +72,29 @@ def http():
         yield client
 
 
+def describe(r: httpx.Response) -> str:
+    """One sanitized line for an assertion message: method, path, status and the error envelope's code, message and
+    request id. Never the request, headers, query values or a success body, which can hold tokens or personal data."""
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    err = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    parts = [f"{r.request.method} {r.request.url.path} -> HTTP {r.status_code}"]
+    for key in ("code", "message", "request_id"):
+        if err.get(key):
+            parts.append(f"{key}={str(err[key])[:160]}")
+    if not err and r.status_code >= 400:
+        parts.append("(no error envelope)")
+    return " ".join(parts)
+
+
+def expect(r: httpx.Response, *statuses: int) -> dict:
+    """Assert the status (default 200/201) and return the JSON body; on failure the message says what came back."""
+    assert r.status_code in (statuses or (200, 201)), describe(r)
+    return r.json()
+
+
 def login(http, email, password) -> dict:
     r = http.post(f"{API}/auth/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text

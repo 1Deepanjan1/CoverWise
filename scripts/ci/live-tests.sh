@@ -140,6 +140,10 @@ JUNIT="$(mktemp "${TMPDIR:-/tmp}/coverwise-live-junit.XXXXXX")"
 if ! GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests -q -rfE -p no:cacheprovider --junitxml "$JUNIT"; then
   annotate junit "$JUNIT" --title-prefix "Live test failed"
   rm -f -- "$JUNIT"
+  LOGS="$(mktemp "${TMPDIR:-/tmp}/coverwise-live-logs.XXXXXX")"
+  dc logs --no-color > "$LOGS" 2>/dev/null || true
+  annotate logs "$LOGS"  # counts of the services' warnings/errors/5xx, allow-listed fields only
+  rm -f -- "$LOGS"
   die "live test suites failed (failing tests are annotated above)"
 fi
 rm -f -- "$JUNIT"

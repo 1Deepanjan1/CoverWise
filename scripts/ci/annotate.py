@@ -10,6 +10,10 @@ anyone can read. Every message is sanitized first:
 
     python scripts/ci/annotate.py error --title "Live Docker Compose tests" "storage check failed: ..."
     python scripts/ci/annotate.py junit results.xml [--title-prefix "Live tests"]
+    docker compose logs --no-color > logs.txt; python scripts/ci/annotate.py logs logs.txt
+
+The logs mode summarises the services' own warnings and errors (and 5xx responses) as counts, using only an
+allow-list of structured fields (service, event, target, status, error class, ...), never free text or bodies.
 
 Outside GitHub Actions (GITHUB_ACTIONS != "true") nothing is printed, so local runs are unchanged. Never fails the
 caller: any error here is swallowed and the exit code is always 0.
@@ -18,6 +22,7 @@ caller: any error here is swallowed and the exit code is always 0.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -104,6 +109,49 @@ def junit_failures(path: Path, path_prefix: str = "") -> list[tuple[str, str, st
     return out
 
 
+LOG_FIELDS = ("target", "path", "status", "error", "rule", "scope", "quote_policy_exists", "policy_number_taken")
+LOG_LEVELS = {"WARNING": 1, "ERROR": 2, "CRITICAL": 2}
+LOG_ANNOTATIONS = 3
+
+
+def log_summary(text: str) -> list[str]:
+    """Count the services' warnings, errors and 5xx responses in `docker compose logs` output, most severe first.
+
+    Only the event name and the structured fields in LOG_FIELDS are used (no bodies, ids or other fields); a raw
+    traceback is counted per container, never quoted."""
+    counts: dict[tuple[int, str], int] = {}
+    for line in text.splitlines():
+        container, sep, rest = line.partition("|")
+        if not sep:
+            continue
+        rest = rest.strip()
+        container = container.strip()
+        if rest.startswith("Traceback"):
+            key = (2, f"{container}: traceback")
+        elif rest.startswith("{"):
+            try:
+                record = json.loads(rest)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            level = LOG_LEVELS.get(str(record.get("level", "")).upper(), 0)
+            status = record.get("status")
+            is_5xx = record.get("msg") == "request" and isinstance(status, int) and status >= 500
+            if not level and not is_5xx:
+                continue
+            fields = [f"{k}={record[k]}" for k in LOG_FIELDS if k in record and record[k] not in (None, "")]
+            event = "5xx" if is_5xx else str(record.get("msg", "?"))[:60]
+            service = str(record.get("service") or container)[:40]
+            label = f"{service}: {event}" + (f" ({', '.join(fields)})" if fields else "")
+            key = (max(level, 2 if is_5xx else 0), label)
+        else:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[0][0], -kv[1], kv[0][1]))
+    return [f"{label} x{n}" for (_, label), n in ranked]
+
+
 def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--env-file", default=str(ROOT / ".env"))
@@ -115,6 +163,9 @@ def main(argv: list[str]) -> None:
     jun.add_argument("path")
     jun.add_argument("--title-prefix", default="Test failed")
     jun.add_argument("--path-prefix", default="", help="directory of the suite relative to the repository root")
+    logs = sub.add_parser("logs")
+    logs.add_argument("path")
+    logs.add_argument("--title", default="Service warnings and errors during the live tests")
     args = parser.parse_args(argv)
 
     if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -125,6 +176,19 @@ def main(argv: list[str]) -> None:
         return
     path = Path(args.path)
     if not path.is_file():
+        return
+    if args.mode == "logs":
+        items = log_summary(path.read_text(encoding="utf-8", errors="replace"))
+        chunks, current = [], ""
+        for item in items:
+            if current and len(current) + len(item) + 2 > MAX_MESSAGE:
+                chunks.append(current)
+                current = ""
+            current = f"{current}; {item}" if current else item
+        if current:
+            chunks.append(current)
+        for chunk in (chunks or ["no warnings, errors or 5xx responses logged"])[:LOG_ANNOTATIONS]:
+            print(command(chunk, args.title, secrets=secrets), flush=True)
         return
     failures = junit_failures(path, args.path_prefix)
     for test_id, file, message in failures[:MAX_ANNOTATIONS]:

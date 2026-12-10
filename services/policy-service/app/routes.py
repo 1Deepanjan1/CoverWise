@@ -26,6 +26,14 @@ def _policy_number(category: str) -> str:
     return f"CW-{CATEGORY_CODES.get(category, 'GEN')}-{date.today().year}-{secrets.token_hex(3).upper()}"
 
 
+def _number_taken(db: Session, number: str) -> bool:
+    """Whether a policy already has this number (diagnostics only; never raises)."""
+    try:
+        return db.scalar(select(Policy.id).where(Policy.policy_number == number)) is not None
+    except Exception:  # noqa: BLE001 - a log field must not turn a 409 into a 500
+        return False
+
+
 def _add_years(d: date, years: int) -> date:
     try:
         return d.replace(year=d.year + years)
@@ -92,6 +100,7 @@ def create_policy(
         coverage_days=quote["inputs"].get("trip_days") if quote["category"] == "travel" else None,
         status="PENDING_PAYMENT",
     )
+    number = policy.policy_number
     db.add(policy)
     try:
         db.commit()
@@ -102,6 +111,11 @@ def create_policy(
         if existing and existing.user_id == user.id:
             response.status_code = 200
             return existing
+        # Not this customer's policy for the quote: record which unique column clashed (evidence for CI run 9).
+        logger.warning(
+            "policy_create_conflict",
+            extra={"quote_policy_exists": existing is not None, "policy_number_taken": _number_taken(db, number)},
+        )
         raise ApiError(409, "A policy for this quote already exists", "CONFLICT") from None
     db.refresh(policy)
     clients.mark_quote_used(quote["id"], rid)
