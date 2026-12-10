@@ -115,7 +115,7 @@ done
 dc logs --no-color storage-init ai-storage-init | grep 'storage ok' || die "storage-init did not report its volumes"
 
 STORAGE=(customer-service:/data/kyc-documents claims-service:/data/claim-documents
-  document-service:/data/blobs document-service:/data/ai-usage rag-service:/data/ai-usage)
+  document-service:/data/blobs document-service:/data/ai-usage rag-service:/data/ai-usage agent-service:/data/ai-usage)
 check_storage() {  # check_storage <phase>: owner, mode and write/read/delete as the service user, in each service
   local pair svc dir
   for pair in "${STORAGE[@]}"; do

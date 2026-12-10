@@ -6,6 +6,7 @@ Never prints the API key. Exit codes: 0 ok, 1 call failed, 2 not configured.
 Usage: .venv\\Scripts\\python.exe scripts\\ai\\check_azure_openai.py
 """
 
+import json
 import os
 import sys
 import time
@@ -49,6 +50,9 @@ def main() -> int:
     print(f"API version   : {version}")
     print(f"Deployments   : chat={chat_dep}  embeddings={emb_dep}")
     print(f"AI_PROVIDER   : {os.getenv('AI_PROVIDER', 'fake')} (must be 'azure' for the services to use Azure)")
+    print(f"Models        : chat={settings.chat_model_name()}  embeddings={settings.embedding_model_name()}")
+    print(f"Agent features: {os.getenv('AGENT_LLM_FEATURES', 'classify,plan,explain')}  "
+          f"(max {os.getenv('AGENT_MAX_MODEL_CALLS', '6')} classify/plan calls per run)")  # fmt: skip
     # Reasoning models spend hidden tokens before answering, so they need a larger cap for the one-word reply.
     try:
         options = settings.chat_options(200 if settings.reasoning_effort() else 20)
@@ -67,6 +71,7 @@ def main() -> int:
             f"\n[embeddings] OK in {(time.perf_counter() - t) * 1000:.0f} ms, dimensions={dim}, "
             f"tokens={emb.usage.prompt_tokens}"
         )
+        print(f"             embedding space: {settings.embedding_space()} (index must be reindexed into it)")
         if dim != EXPECTED_DIM:
             ok = False
             print(
@@ -78,17 +83,27 @@ def main() -> int:
 
     try:
         t = time.perf_counter()
+        # JSON mode, as the agents use it (intent labels and tool proposals are JSON objects)
         resp = client.chat.completions.create(
             model=chat_dep,
-            messages=[{"role": "user", "content": "Reply with the single word OK."}],
+            messages=[{"role": "user", "content": 'Reply with this JSON object only: {"ok": true}'}],
+            response_format={"type": "json_object"},
             **options,
         )
         usage = resp.usage
+        reply = (resp.choices[0].message.content or "").strip()
         print(
             f"[chat]       OK in {(time.perf_counter() - t) * 1000:.0f} ms, model={resp.model}, "
-            f"finish={resp.choices[0].finish_reason}, reply={(resp.choices[0].message.content or '').strip()[:40]!r}"
+            f"finish={resp.choices[0].finish_reason}, reply={reply[:40]!r}"
         )
         print(f"             tokens: prompt={usage.prompt_tokens} completion={usage.completion_tokens}")
+        try:
+            json_ok = json.loads(reply) == {"ok": True}
+        except ValueError:
+            json_ok = False
+        print(f"             JSON mode: {'OK' if json_ok else 'UNEXPECTED REPLY (agents will fall back to rules)'}")
+        if not str(resp.model).startswith(settings.chat_model_name()):
+            print(f"  NOTE: the deployment runs {resp.model}; AZURE_OPENAI_CHAT_MODEL is {settings.chat_model_name()}")
     except (APIStatusError, OpenAIError) as exc:
         ok = False
         print(f"[chat]       FAILED: {describe(exc)}")

@@ -10,6 +10,7 @@ import pytest
 from coverwise_ai import usage as usage_mod
 from coverwise_ai.chat import AzureChatModel
 from coverwise_ai.embeddings import AzureEmbeddingModel
+from coverwise_ai.settings import EMBEDDING_DIM
 from coverwise_ai.usage import BudgetExceeded, TokenBudget, Usage, guarded_call
 
 
@@ -74,7 +75,8 @@ class FakeClient:
     def _embed(self, model, input):
         self.calls.append({"model": model, "n": len(input)})
         return NS(
-            data=[NS(index=i, embedding=[0.0] * 3) for i in range(len(input))], usage=NS(prompt_tokens=len(input) * 5)
+            data=[NS(index=i, embedding=[0.0] * EMBEDDING_DIM) for i in range(len(input))],
+            usage=NS(prompt_tokens=len(input) * 5),
         )
 
 

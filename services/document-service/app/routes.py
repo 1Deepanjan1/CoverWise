@@ -121,6 +121,13 @@ def list_documents(
     return db.scalars(stmt).all()
 
 
+@router.get("/index-status")
+def index_status(request: Request, user: CurrentUser = Depends(require_admin)):
+    """Embedding spaces in the search index (P6): after switching AI_PROVIDER or the embedding model, every active
+    document must be reindexed; `stale_documents` lists those still embedded by the previous model."""
+    return clients.index_status(request.state.request_id)
+
+
 @router.get("/{document_id}", response_model=DocumentOut)
 def get_document(
     document_id: int, user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)

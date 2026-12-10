@@ -43,7 +43,7 @@ from sqlalchemy import select
 
 from coverwise_common.text import clean_text
 
-from . import agents, claim, escalations, fraud, kyc, support, tools
+from . import agents, claim, escalations, fraud, kyc, llm, support, tools
 from .checkpoint import get_checkpointer
 from .database import database
 from .models import AgentStep, ReviewTask
@@ -89,7 +89,13 @@ def _detail(update: dict) -> dict:
         detail["route"] = update["route"]
     if update.get("pending_tool_calls"):
         detail["planned"] = [
-            {"tool": c["tool"], "args": c["args"], "reason": c["reason"]} for c in update["pending_tool_calls"]
+            {"tool": c["tool"], "args": c["args"], "reason": c["reason"], "origin": c.get("origin", "rules")}
+            for c in update["pending_tool_calls"]
+        ]
+    if update.get("model_events"):
+        detail["model"] = [
+            {k: e.get(k) for k in ("feature", "status", "error", "added", "rejected", "intents")}
+            for e in update["model_events"]
         ]
     if update.get("tool_results"):
         detail["tools"] = [{"tool": r["tool"], "ok": r["ok"], "error": r["error"]} for r in update["tool_results"]]
@@ -164,8 +170,13 @@ def _loop_nodes(agent: str, done: str):
                 "errors": [{"id": new_id(), "node": f"{agent}.plan", "code": exhausted}],
             }
         calls = agents.plan(agent, state)
+        update: dict = {}
+        if llm.enabled("plan") and llm.calls_left(state):  # P6: validated model proposals on top of the rules
+            calls, model_event, budget = llm.plan(agent, state, calls, runtime.context.user_token)
+            update = {"model_events": [model_event], "budget": budget}
         reason = f"{len(calls)} tool call(s) planned" if calls else "nothing left to look up"
         return {
+            **update,
             "pending_tool_calls": calls,
             "route": {"id": new_id(), "from": agent, "to": "act" if calls else done, "reason": reason},
         }
@@ -433,9 +444,17 @@ def _finish_fraud(state: CaseState) -> dict:
 def support_classify(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
     """Rules only: intents per clause, the policy part of the message, references, answers to our last question."""
     conversation = state.get("conversation") or {}
-    found = support.classify(state.get("message") or "", conversation, bool(conversation.get("escalate")))
-    reason = f"intents {', '.join(found['intents']) or 'none'} in {found['clauses']} clause(s)"
-    return {"support": found, **_route("plan", reason, SUPPORT)}
+    message = state.get("message") or ""
+    found = support.classify(message, conversation, bool(conversation.get("escalate")))
+    update: dict = {}
+    if llm.should_classify(
+        found, message, conversation
+    ):  # P6: the rules found nothing; a model may label it (validated)
+        found, model_event, budget = llm.classify(found, message, conversation, state)
+        update = {"model_events": [model_event], **({"budget": budget} if budget else {})}
+    by = " (model)" if found.get("classified_by") == "model" else ""
+    reason = f"intents {', '.join(found['intents']) or 'none'}{by} in {found['clauses']} clause(s)"
+    return {**update, "support": found, **_route("plan", reason, SUPPORT)}
 
 
 def support_resolve(state: CaseState, runtime: Runtime[AgentContext]) -> dict:

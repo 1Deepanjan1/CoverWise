@@ -9,6 +9,7 @@ import numpy as np
 from sqlalchemy import bindparam, delete, select, text, update
 from sqlalchemy.orm import Session
 
+from coverwise_ai import settings as ai_settings
 from coverwise_ai.embeddings import tokenize
 
 from .database import IS_POSTGRES
@@ -105,9 +106,13 @@ def _keyword_terms(query: str) -> list[str]:
     return list(dict.fromkeys(t for t in tokenize(query) if t.isalnum()))[:20]
 
 
-def vector_search(db: Session, qvec: list[float], f: Filters, k: int) -> list[tuple[int, float]]:
-    """Return [(chunk_id, cosine_similarity)] best first."""
+def vector_search(
+    db: Session, qvec: list[float], f: Filters, k: int, space: str | None = None
+) -> list[tuple[int, float]]:
+    """Return [(chunk_id, cosine_similarity)] best first, among chunks embedded in the query's embedding space."""
     where, params = _filter_sql(f)
+    where += " AND embedding_space = :space"  # never compare vectors made by different models
+    params["space"] = space or ai_settings.embedding_space()
     if IS_POSTGRES:
         db.execute(text("SET LOCAL hnsw.ef_search = 80"))
         try:  # pgvector >= 0.8 keeps recall high when filters remove many neighbours
@@ -154,19 +159,52 @@ def keyword_search(db: Session, query: str, f: Filters, k: int) -> list[int]:
     return [r[0] for r in rows]
 
 
-def similarities(db: Session, ids: list[int], qvec: list[float]) -> dict[int, float]:
+def similarities(db: Session, ids: list[int], qvec: list[float], space: str | None = None) -> dict[int, float]:
+    """Cosine similarity for chunks in the query's embedding space; chunks from another space get none."""
     if not ids:
         return {}
+    space = space or ai_settings.embedding_space()
     if IS_POSTGRES:
-        sql = text("SELECT id, 1 - (embedding <=> CAST(:q AS vector)) FROM chunks WHERE id IN :ids")
+        sql = text(
+            "SELECT id, 1 - (embedding <=> CAST(:q AS vector)) FROM chunks "
+            "WHERE id IN :ids AND embedding_space = :space"
+        )
         rows = db.execute(
-            sql.bindparams(bindparam("ids", expanding=True)), {"ids": ids, "q": vector_literal(qvec)}
+            sql.bindparams(bindparam("ids", expanding=True)), {"ids": ids, "q": vector_literal(qvec), "space": space}
         ).all()
         return {r[0]: float(r[1]) for r in rows}
-    rows = db.execute(select(Chunk.id, Chunk.embedding).where(Chunk.id.in_(ids))).all()
+    rows = db.execute(select(Chunk.id, Chunk.embedding).where(Chunk.id.in_(ids), Chunk.embedding_space == space)).all()
     q = np.asarray(qvec, dtype=np.float32)
     return {r[0]: float(np.asarray(r[1], dtype=np.float32) @ q) for r in rows}
 
 
 def load_chunks(db: Session, ids: list[int]) -> dict[int, Chunk]:
     return {c.id: c for c in db.scalars(select(Chunk).where(Chunk.id.in_(ids)))}
+
+
+def index_status(db: Session) -> dict:
+    """Active chunks and documents per embedding space. `mixed` = some active documents still need a reindex."""
+    current = ai_settings.embedding_space()
+    rows = db.execute(
+        text(
+            "SELECT embedding_space, COUNT(*), COUNT(DISTINCT document_id) FROM chunks "
+            "WHERE is_active GROUP BY embedding_space"
+        )
+    ).all()
+    spaces = {r[0]: {"chunks": int(r[1]), "documents": int(r[2])} for r in rows}
+    stale = sorted(
+        {
+            r[0]
+            for r in db.execute(
+                text("SELECT DISTINCT document_id FROM chunks WHERE is_active AND embedding_space <> :space"),
+                {"space": current},
+            ).all()
+        }
+    )
+    return {
+        "current_space": current,
+        "spaces": spaces,
+        "stale_documents": stale,
+        "mixed": bool(stale),
+        "ready": not stale and current in spaces,
+    }

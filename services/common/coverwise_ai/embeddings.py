@@ -31,6 +31,10 @@ def tokenize(text: str) -> list[str]:
     return tokens
 
 
+class EmbeddingMismatch(RuntimeError):
+    """The embedding response does not match the configured space (count or dimensions)."""
+
+
 class EmbeddingModel(Protocol):
     dim: int
 
@@ -80,7 +84,7 @@ class AzureEmbeddingModel:
                 azure_endpoint=s["endpoint"],
                 api_version=s["api_version"],
                 max_retries=0,
-                timeout=60,
+                timeout=settings.request_timeout_seconds(),
             )
             deployment = deployment or s["embedding_deployment"]
         self._client = client
@@ -98,7 +102,11 @@ class AzureEmbeddingModel:
                 budget=self._budget,
                 kind="embedding",
             )
-            vectors.extend(item.embedding for item in sorted(resp.data, key=lambda d: d.index))
+            batch_vectors = [item.embedding for item in sorted(resp.data, key=lambda d: d.index)]
+            if len(batch_vectors) != len(batch) or any(len(v) != self.dim for v in batch_vectors):
+                # a different model or a `dimensions` setting on the deployment: never store such vectors
+                raise EmbeddingMismatch(f"expected {len(batch)} vectors of {self.dim} dimensions")
+            vectors.extend(batch_vectors)
         return vectors
 
 

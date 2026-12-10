@@ -56,7 +56,9 @@ def initial_state(run: AgentRun, actor: Actor, message: str | None = None) -> di
         "message": message,
         "evidence": {},
         "hitl": {"status": "not_started"},
-        "budget": new_budget(settings.max_steps(), settings.max_tool_calls(), settings.run_timeout_seconds()),
+        "budget": new_budget(
+            settings.max_steps(), settings.max_tool_calls(), settings.run_timeout_seconds(), settings.max_model_calls()
+        ),
     }
 
 
@@ -73,6 +75,9 @@ def _summary(values: dict) -> dict:
         "findings": len(values.get("findings") or []),
         "agents": values.get("completed_agents") or [],
         "errors": sorted({e["code"] for e in values.get("errors") or []}),
+        "model_events": [
+            {k: e.get(k) for k in ("agent", "feature", "status", "error")} for e in values.get("model_events") or []
+        ],
         "hitl": values.get("hitl"),
     }
 
@@ -150,6 +155,7 @@ def admin_view(values: dict) -> dict:
         "budget",
         "errors",
         "completed_agents",
+        "model_events",
     )
     return {k: values.get(k) for k in keys}
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from coverwise_ai import settings as ai_settings
 from coverwise_ai.cache import TTLCache
 from coverwise_ai.chat import get_chat_model
 from coverwise_ai.grounding import ground_answer, settled_sentences, split_sentences
@@ -115,7 +116,9 @@ def prepare(
 
     if not history and not pii:
         scope = "admin" if user.is_admin else "customer"
-        raw = f"{store.index_version(db)}|{scope}|{category}|{plan_id}|{' '.join(question.lower().split())}"
+        # the provider and embedding space are part of the key, so a fake-model answer is never served after a switch
+        space = f"{ai_settings.provider()}|{ai_settings.embedding_space()}"
+        raw = f"{store.index_version(db)}|{space}|{scope}|{category}|{plan_id}|{' '.join(question.lower().split())}"
         prep.cache_key = hashlib.sha256(raw.encode()).hexdigest()
         cached = answer_cache.get(prep.cache_key)
         if cached:

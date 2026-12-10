@@ -131,3 +131,14 @@ def test_title_only_cover_block_is_not_a_chunk():
     assert [c["section"] for c in chunks] == ["1. Cover"]
     long_intro = "This guide explains the policy in plain words. " * 6
     assert chunk_document([long_intro + "\n1. Cover\nCovers X."])[0]["section"] == "Overview"
+
+
+def test_index_status_is_admin_only_and_passes_rag_counts_through(client, monkeypatch):
+    from app import clients
+
+    status = {"current_space": "fake:hashed-bow-v1:1536", "spaces": {}, "stale_documents": [], "mixed": False}
+    monkeypatch.setattr(clients, "index_status", lambda request_id=None: status)
+    assert client.get("/documents/index-status").status_code == 401
+    assert client.get("/documents/index-status", headers=CUSTOMER).status_code == 403
+    r = client.get("/documents/index-status", headers=ADMIN)
+    assert r.status_code == 200 and r.json() == status

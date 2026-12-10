@@ -22,6 +22,11 @@ def max_tool_calls() -> int:
     return _int("AGENT_MAX_TOOL_CALLS", 12, 1, 100)
 
 
+def max_model_calls() -> int:
+    """Model-assisted classify/plan calls per run (P6; only used with AI_PROVIDER=azure). 0 turns them off."""
+    return _int("AGENT_MAX_MODEL_CALLS", 6, 0, 20)
+
+
 def run_timeout_seconds() -> int:
     return _int("AGENT_RUN_TIMEOUT_SECONDS", 120, 5, 900)
 

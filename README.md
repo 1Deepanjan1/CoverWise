@@ -17,10 +17,10 @@ All companies, plans, people, documents and payments are made up. Payments are s
 | Claim supporting documents: upload (PDF/JPG/PNG), local OCR (Tesseract) checks, flags with reasons, admin verification | ✅ Implemented and tested locally (no cloud services, no cost) |
 | pgvector (PostgreSQL 16 + HNSW + full-text) code path | ✅ Verified in an isolated test container (23/23 tests) |
 | Azure OpenAI cost guards: daily token cap, retry and concurrency accounting, output cap | ✅ Implemented and tested offline |
-| **Real Azure OpenAI** (gpt-4.1-mini + text-embedding-3-small) | ⏳ **Pending.** Code is ready; the Azure resource and deployments haven't been created yet |
+| **Real Azure OpenAI** (gpt-4.1-mini + text-embedding-3-small) | ⏳ **Pending.** Code is ready and tested with mocked Azure responses (P6); the Azure resource and deployments haven't been created yet. Setup: [docs/azure-openai-setup.md](docs/azure-openai-setup.md) |
 | Multi-agent AI (LangGraph agent-service): Fraud Detection, KYC Verification, Claim Assessment and Customer Support agents, human review, checkpointing, hardening | ✅ Implemented and tested offline with the fake provider (P0–P5); advisory only, a person decides |
 | CI/CD (GitHub Actions: lint, tests, 14 image builds and scans, live Compose tests, restart recovery) | ✅ Running on `main`; image publishing switched off (`CI_PUBLISH=false`) |
-| Real Azure OpenAI for the agents (P6) | ⏳ Pending approval |
+| Model-assisted agents (P6: intent fallback, validated tool proposals, grounded explanations) | ✅ Implemented and mock-tested; ⏳ real-model verification pending |
 
 ## Architecture
 ```
@@ -165,10 +165,10 @@ Customers click **Ask CoverWise** to ask about coverage, waiting periods, exclus
 - Personal identifiers (card, Aadhaar, PAN, email, phone) are masked before storage or caching.
 - Answers containing personal data are never cached.
 
-**AI providers.** `AI_PROVIDER=fake` (default) uses deterministic offline models, so there is no cost and no network. To use Azure OpenAI once its resource exists:
+**AI providers.** `AI_PROVIDER=fake` (default) uses deterministic offline models, so there is no cost and no network. To use Azure OpenAI once its resource exists (full guide: [docs/azure-openai-setup.md](docs/azure-openai-setup.md)):
 1. Set `AI_PROVIDER=azure` and the `AZURE_OPENAI_*` variables in your local `.env`. Never commit keys.
 2. Run `.\scripts\check-azure-openai.ps1`.
-3. Restart, then run `.\scripts\seed-knowledge.ps1 -Reindex` to rebuild the embeddings.
+3. Restart, then run `.\scripts\seed-knowledge.ps1 -Reindex` to rebuild the embeddings. It fails while any document is still embedded by the previous model; vectors from different models are never compared.
 
 **Cost guards** (Azure only):
 - **Daily cap:** `AI_DAILY_TOKEN_LIMIT=100000` per UTC day.
@@ -210,7 +210,7 @@ Admins review agent work in **Admin › AI review**. Details: [ARCHITECTURE.md �
 | Script | What it runs | Last result |
 |---|---|---|
 | `lint.ps1` | Ruff + ESLint | 0 errors |
-| `test.ps1` | Unit tests: 13 pytest suites (agent-service includes the agent evaluations) + offline contract tests + Vitest (no running stack needed) | 593 backend + 123 contract + 110 frontend passed |
+| `test.ps1` | Unit tests: 13 pytest suites (agent-service includes the agent evaluations) + offline contract tests + Vitest (no running stack needed) | 644 backend + 123 contract + 110 frontend passed |
 | `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant, claim documents, KYC, the four agents, rate limits and lockout | 174 passed, 6 skipped (restart phases, run around a restart) |
 | `ai-eval.ps1 [-Answers]` | Retrieval evaluation on 67 golden questions plus an access-leak probe. `-Answers` adds the answer evaluation (grounding, citations, 10 refusal cases) | hit@1 0.985, recall@6 1.00, 0 leaks; answers: citation accuracy 0.97, refusals 10/10 (fake provider) |
 | `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |

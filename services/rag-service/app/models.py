@@ -6,7 +6,7 @@ from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Larg
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
-from coverwise_ai.settings import EMBEDDING_DIM
+from coverwise_ai.settings import EMBEDDING_DIM, FAKE_EMBEDDING_SPACE
 from coverwise_common.db import Base
 
 
@@ -56,6 +56,11 @@ class Chunk(Base):
     page_to: Mapped[int] = mapped_column(Integer)
     content: Mapped[str] = mapped_column(Text)
     embedding = mapped_column(EmbeddingType(), nullable=False)
+    # P6: which model made the vector (coverwise_ai.settings.embedding_space). Search only compares vectors from the
+    # current space, so fake and real embeddings are never mixed; a reindex moves documents to the new space.
+    embedding_space: Mapped[str] = mapped_column(
+        String(80), default=FAKE_EMBEDDING_SPACE, server_default=FAKE_EMBEDDING_SPACE, index=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     flagged: Mapped[bool] = mapped_column(Boolean, default=False)  # possible embedded instructions: never retrieved
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

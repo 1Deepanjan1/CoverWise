@@ -22,13 +22,11 @@ def grounded(system: str, sources: dict[int, str], question: str, fallback: str,
     """Returns {text, explained_by: template|model, dropped_sentences[, model_error]}."""
     result = {"text": fallback, "explained_by": "template", "dropped_sentences": 0}
     if model is None:
-        from coverwise_ai import settings as ai_settings
+        from . import llm
 
-        if ai_settings.provider() == "fake":
-            return result  # default: no model call, no cost
-        from coverwise_ai.chat import get_chat_model
-
-        model = get_chat_model()
+        if not llm.enabled("explain"):
+            return result  # default (fake provider) or explain switched off: no model call, no cost
+        model = llm.model()
     from coverwise_ai.grounding import ground_answer
     from coverwise_ai.guardrails import check_model_output
 

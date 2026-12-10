@@ -2,6 +2,9 @@
 
 Usage (stack running):  .venv\\Scripts\\python.exe scripts\\knowledge\\seed_knowledge.py
 Skips documents whose title already exists. Uses ADMIN_EMAIL / ADMIN_PASSWORD from .env.
+--reindex  re-embeds every active document with the current embedding model, then checks that no active document
+           is left in another embedding space (needed after switching AI_PROVIDER or AZURE_OPENAI_EMBEDDING_MODEL).
+--status   only prints the index's embedding spaces; exits 1 while documents still need a reindex.
 """
 
 import json
@@ -26,6 +29,8 @@ def main() -> int:
         )
         r.raise_for_status()
         h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        if "--status" in sys.argv:
+            return report_index(http, h)
         plan_ids = {p["slug"]: p["id"] for p in http.get(f"{API}/catalog/admin/plans", headers=h).json()}
         current = http.get(f"{API}/documents", headers=h).json()
         existing = {d["title"] for d in current}
@@ -56,7 +61,7 @@ def main() -> int:
             uploaded.append(r.json()["id"])
             print(f"upload {item['title']} -> document {r.json()['id']}")
 
-        deadline = time.time() + 180
+        deadline = time.time() + (900 if "--reindex" in sys.argv else 180)  # real embeddings are slower
         while uploaded and time.time() < deadline:
             docs = {d["id"]: d for d in http.get(f"{API}/documents", headers=h).json()}
             states = {i: docs[i]["versions"][-1]["status"] for i in uploaded}
@@ -69,7 +74,22 @@ def main() -> int:
         print(f"\n{len(docs)} documents, {chunks} chunks indexed, {len(failed)} not indexed")
         for title in failed:
             print(f"  not indexed: {title}")
-        return 1 if failed else 0
+        mixed = report_index(http, h) if "--reindex" in sys.argv else 0
+        return 1 if failed or mixed else 0
+
+
+def report_index(http: httpx.Client, h: dict) -> int:
+    """Print chunks per embedding space; 1 while any active document is still embedded by another model."""
+    status = http.get(f"{API}/documents/index-status", headers=h).json()
+    print(f"\nembedding space in use: {status['current_space']}")
+    for space, counts in sorted(status["spaces"].items()):
+        print(f"  {space}: {counts['documents']} documents, {counts['chunks']} chunks")
+    if status["mixed"]:
+        print(f"NOT READY: {len(status['stale_documents'])} active documents still use another embedding space "
+              f"(ids {status['stale_documents']}); run with --reindex")  # fmt: skip
+        return 1
+    print("ready: every active document uses the current embedding space")
+    return 0
 
 
 if __name__ == "__main__":

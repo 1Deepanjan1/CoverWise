@@ -104,6 +104,39 @@ def prices_per_million() -> dict[str, float]:
     }
 
 
+# ---- model identity (P6): names for reports and the embedding space; deployments stay separate settings ----
+
+
+def chat_model_name() -> str:
+    """The model behind AZURE_OPENAI_CHAT_DEPLOYMENT (for logs and reports only; requests use the deployment)."""
+    return (config.env("AZURE_OPENAI_CHAT_MODEL", "gpt-4.1-mini") or "gpt-4.1-mini").strip()
+
+
+def embedding_model_name() -> str:
+    """The model behind AZURE_OPENAI_EMBEDDING_DEPLOYMENT. Part of the embedding space: changing it needs a reindex."""
+    return (config.env("AZURE_OPENAI_EMBEDDING_MODEL", "text-embedding-3-small") or "text-embedding-3-small").strip()
+
+
+FAKE_EMBEDDING_SPACE = f"fake:hashed-bow-v1:{EMBEDDING_DIM}"
+
+
+def embedding_space() -> str:
+    """Identifies which model made a vector. Vectors from different spaces must never be compared, so every chunk
+    stores the space it was embedded in and vector search only looks at chunks from the current one."""
+    if provider() == "fake":
+        return FAKE_EMBEDDING_SPACE
+    return f"azure:{embedding_model_name()}:{EMBEDDING_DIM}"
+
+
+def request_timeout_seconds() -> float:
+    """Per-request timeout for Azure OpenAI calls (one attempt; retries are bounded by AI_MAX_RETRIES)."""
+    try:
+        value = float(config.env("AZURE_OPENAI_TIMEOUT_SECONDS", "30") or 30)
+    except ValueError:
+        value = 30.0
+    return max(5.0, min(120.0, value))
+
+
 def azure_settings() -> dict:
     """Azure OpenAI settings; only read when AI_PROVIDER=azure."""
     return {

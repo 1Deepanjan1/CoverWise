@@ -9,3 +9,7 @@ def index_chunks(payload: dict, request_id: str | None = None) -> dict:
 
 def deactivate_document(document_id: int, request_id: str | None = None) -> None:
     call_service("POST", "rag", f"/internal/documents/{document_id}/deactivate", request_id=request_id)
+
+
+def index_status(request_id: str | None = None) -> dict:
+    return call_service("GET", "rag", "/internal/index/status", request_id=request_id)

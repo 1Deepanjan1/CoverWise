@@ -235,7 +235,11 @@ def test_agent_service_is_ai_only_with_its_own_restricted_database():
     )
     assert svc["depends_on"]["knowledge-db"] == {"condition": "service_healthy"}
     assert svc["depends_on"]["knowledge-db-init"] == {"condition": "service_completed_successfully"}
-    assert "volumes" not in svc  # no files: runs, review tasks and checkpoints live in its database
+    # No data files: runs, review tasks and checkpoints live in its database. Its only volume (P6) is the shared AI
+    # usage ledger, so agent model calls count against the same daily token cap as document- and rag-service.
+    assert svc["volumes"] == ["aiusage:/data/ai-usage"]
+    assert svc["environment"]["AI_USAGE_DB"] == BASE["services"]["rag-service"]["environment"]["AI_USAGE_DB"]
+    assert svc["depends_on"]["ai-storage-init"] == {"condition": "service_completed_successfully"}
     assert BASE["x-service"]["environment"]["AGENT_SERVICE_URL"] == "http://agent-service:8011"
     assert PROD["services"]["agent-service"]["ports"] == {"__tag__": "reset", "value": []}
 

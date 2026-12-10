@@ -431,3 +431,23 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 - Build, scan, live test (9.5 min): all 14 images built and passed the layer, config and history scan; the live Compose suites passed, including the plan-grounding e2e, the four agents and the authorization tests, on PostgreSQL; the restart phase (`postgres` + `knowledge-db` and the customer, claims, document, rag and agent containers restarted) passed the claim review, the KYC review decided before the restart, and the support clarification and escalation checks.
 - Publishing skipped (`CI_PUBLISH=false`); nothing was pushed to Docker Hub.
 - Annotations: the 10 ESLint `react-refresh` warnings seen in earlier runs; no errors.
+
+## 19. Azure OpenAI preparation (P6, 2026-12-11; mocked Azure only, no paid calls)
+
+| Check | Command | Result |
+|---|---|---|
+| Mocked Azure, agents (classify, plan, explain; malformed/invalid output, unauthorized and out-of-scope tools, rules-only tools, timeouts, 429 with bounded retry, exhausted budget, model-call cap, prompt contents) | `cd services\agent-service; ..\..\.venv\Scripts\python.exe -m pytest -q tests\test_azure_llm.py` | 20 passed |
+| agent-service, full | `... -m pytest -q tests` | 188 passed |
+| Shared AI package (adds JSON output validation, embedding size, timeout and model-name settings) | `cd services\common; ... -m pytest -q tests` | 123 passed |
+| rag-service (adds embedding spaces, migration, cache key) | `cd services\rag-service; ... -m pytest -q tests` | 47 passed |
+| document-service (adds admin-only index status) | `cd services\document-service; ... -m pytest -q tests` | 11 passed |
+| Full unit runner | `PYTHON="$(pwd)/.venv/Scripts/python.exe" GITHUB_ACTIONS=true SKIP_FRONTEND=1 bash scripts/ci/unit-tests.sh` | all suites passed |
+| Frontend (unchanged) | `npx vitest run; npx eslint src; npm run build` | 110 passed; 0 errors; build ok |
+| Agent evaluations, fake provider | `... tests\test_hard_eval.py tests\test_support_eval.py -s` | unchanged: hard support 0.92 / admin 1.00 / 0 safety violations; P4 1.00 |
+| RAG evaluations, fake provider | `scripts\ai-eval.ps1 -Answers` | unchanged: recall@6 1.00, hit@1 0.985, fact accuracy 0.946, citation accuracy 0.97, refusals 10/10 |
+| Live, native stack | `pytest tests` | 173 passed, 6 skipped, 1 failed: the Compose contract still required agent-service to have no volumes; updated to require exactly the shared AI usage volume (then 34/34 Compose contract tests, 145/145 contract tests) |
+| Embedding-space migration on the real local index | restart, then `GET /api/documents/index-status` | 109 chunks / 18 documents labelled `fake:hashed-bow-v1:1536`, ready, not mixed |
+| Restart check, native | prepare → restart → verify | 3 + 3 passed |
+
+- **Not verified (needs real Azure, see docs/azure-openai-setup.md §7):** JSON-mode accuracy of gpt-4.1-mini, usefulness of tool proposals, grounded-explanation keep rate, retrieval thresholds with real embeddings (`RAG_MIN_SIMILARITY` 0.30 uncalibrated), the answer evaluation, real token counts, latency and 429 behaviour.
+- The hard evaluation's two known misses (H04 Hinglish, H09 follow-up) are exactly what the classify fallback targets; the mocked tests show the wiring works, but whether gpt-4.1-mini labels them correctly is unverified.

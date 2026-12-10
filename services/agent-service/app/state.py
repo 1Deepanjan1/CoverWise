@@ -56,6 +56,7 @@ class ToolCall(BaseModel):
     tool: str
     args: dict[str, Any] = Field(default_factory=dict)
     reason: str = ""
+    origin: Literal["rules", "model"] = "rules"  # P6: who proposed it; the executor checks both the same way
 
 
 class ToolResult(BaseModel):
@@ -88,6 +89,8 @@ class Budget(BaseModel):
     deadline: float
     steps: int = 0
     tool_calls: int = 0
+    model_calls: int = 0  # P6: model-assisted classify/plan calls (checkpoints from before P6 default to 0)
+    max_model_calls: int = 0
 
     def exhausted(self) -> str | None:
         if self.steps >= self.max_steps:
@@ -152,6 +155,7 @@ class CaseState(TypedDict, total=False):
     hitl: dict  # human-in-the-loop status
     budget: dict  # Budget
     errors: Annotated[list[dict], append_unique]  # {node, code}
+    model_events: Annotated[list[dict], append_unique]  # P6: model-assisted steps {agent, feature, status, error}
 
 
 @dataclass(frozen=True)
@@ -162,7 +166,10 @@ class AgentContext:
     request_id: str | None = None
 
 
-def new_budget(max_steps: int, max_tool_calls: int, timeout_seconds: float) -> dict:
+def new_budget(max_steps: int, max_tool_calls: int, timeout_seconds: float, max_model_calls: int = 0) -> dict:
     return Budget(
-        max_steps=max_steps, max_tool_calls=max_tool_calls, deadline=time.time() + timeout_seconds
+        max_steps=max_steps,
+        max_tool_calls=max_tool_calls,
+        deadline=time.time() + timeout_seconds,
+        max_model_calls=max_model_calls,
     ).model_dump()

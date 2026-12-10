@@ -18,7 +18,7 @@ _SENTENCE = re.compile(r"(?<!\b[Rr]s\.)(?<!\bNo\.)(?<!\bDr\.)(?<!\be\.g\.)(?<!\b
 
 
 class ChatModel(Protocol):
-    def complete(self, messages: list[Message], max_tokens: int = 700) -> str: ...
+    def complete(self, messages: list[Message], max_tokens: int = 700, json_mode: bool = False) -> str: ...
 
     def stream(self, messages: list[Message], max_tokens: int = 700) -> Iterator[str]: ...
 
@@ -30,7 +30,7 @@ class FakeChatModel:
     pipeline, including citation validation, can be tested offline.
     """
 
-    def complete(self, messages: list[Message], max_tokens: int = 700) -> str:
+    def complete(self, messages: list[Message], max_tokens: int = 700, json_mode: bool = False) -> str:
         system = messages[0]["content"] if messages else ""
         user = messages[-1]["content"] if messages else ""
         if CONDENSE_MARKER in system:
@@ -85,22 +85,24 @@ class AzureChatModel:
                 api_key=s["api_key"],
                 azure_endpoint=s["endpoint"],
                 api_version=s["api_version"],
-                max_retries=0,
-                timeout=60,
+                max_retries=0,  # retries are done by guarded_call so every attempt is counted against the budget
+                timeout=settings.request_timeout_seconds(),
             )
             deployment = deployment or s["chat_deployment"]
         self._client = client
         self._deployment = deployment
         self._budget = budget
 
-    def _params(self, messages: list[Message], max_tokens: int) -> tuple[dict, int, int]:
+    def _params(self, messages: list[Message], max_tokens: int, json_mode: bool = False) -> tuple[dict, int, int]:
         cap = min(max_tokens, settings.max_completion_tokens())
         params = {"model": self._deployment, "messages": messages, **settings.chat_options(cap)}
+        if json_mode:  # JSON mode (gpt-4.1-mini, API 2024-10-21): the reply is one JSON object, still validated after
+            params["response_format"] = {"type": "json_object"}
         input_estimate = estimate_messages(messages)
         return params, input_estimate, input_estimate + cap
 
-    def complete(self, messages: list[Message], max_tokens: int = 700) -> str:
-        params, _, estimate = self._params(messages, max_tokens)
+    def complete(self, messages: list[Message], max_tokens: int = 700, json_mode: bool = False) -> str:
+        params, _, estimate = self._params(messages, max_tokens, json_mode)
         resp = guarded_call(
             estimate,
             lambda: self._client.chat.completions.create(**params),

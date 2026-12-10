@@ -5,7 +5,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from coverwise_ai.embeddings import get_embedding_model
+from coverwise_ai import settings as ai_settings
+from coverwise_ai.embeddings import EmbeddingMismatch, get_embedding_model
 from coverwise_ai.guardrails import looks_like_injection
 from coverwise_ai.usage import BudgetExceeded
 from coverwise_common.errors import ApiError
@@ -83,8 +84,12 @@ def feedback(
 @internal.post("/chunks")
 def index_chunks(body: IndexRequest, db: Session = Depends(database.session)):
     texts = [f"{body.title} › {c.section}\n{c.content}" for c in body.chunks]
+    space = ai_settings.embedding_space()  # read before embedding: the vectors are labelled with this space
     try:
         vectors = get_embedding_model().embed(texts)
+    except EmbeddingMismatch as exc:
+        logger.error("embedding_mismatch", extra={"space": space})
+        raise ApiError(502, "Embedding size does not match the configured model", "EMBEDDING_MISMATCH") from exc
     except BudgetExceeded as exc:
         raise ApiError(
             429, "Daily AI usage limit reached; indexing paused until tomorrow", "AI_BUDGET_EXCEEDED"
@@ -114,6 +119,7 @@ def index_chunks(body: IndexRequest, db: Session = Depends(database.session)):
                 page_to=c.page_to,
                 content=c.content,
                 embedding=vec,
+                embedding_space=space,
                 flagged=is_flagged,
             )
         )
@@ -123,6 +129,12 @@ def index_chunks(body: IndexRequest, db: Session = Depends(database.session)):
         extra={"document_id": body.document_id, "version": body.version, "chunks": len(rows), "flagged": flagged},
     )
     return {"indexed": len(rows), "flagged": flagged}
+
+
+@internal.get("/index/status")
+def index_status(db: Session = Depends(database.session)):
+    """Embedding spaces in the index (P6 reindex check). Counts only; no content."""
+    return store.index_status(db)
 
 
 @internal.post("/documents/{document_id}/deactivate")

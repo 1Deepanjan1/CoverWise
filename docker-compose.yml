@@ -294,10 +294,14 @@ services:
     environment:
       <<: *service-env
       AGENT_DATABASE_URL: postgresql+psycopg://cw_agent:${AGENT_DB_PASSWORD:-}@knowledge-db:5432/coverwise_agent
+      AI_USAGE_DB: /data/ai-usage/ai-usage.db   # P6: model calls count against the same daily token cap
+    volumes:
+      - aiusage:/data/ai-usage
     mem_limit: 384m
     depends_on:
       knowledge-db: { condition: service_healthy }
       knowledge-db-init: { condition: service_completed_successfully }
+      ai-storage-init: { condition: service_completed_successfully }
     ports: ["8011:8011"]
 
   knowledge-seed:   # one-shot: uploads data-seed/knowledge through the gateway; skips documents already there
