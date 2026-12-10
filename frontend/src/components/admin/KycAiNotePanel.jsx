@@ -20,8 +20,18 @@ function Note({ kyc }) {
         {kyc.priority === 'HIGH' && <Badge tone="danger">Priority review</Badge>}
       </div>
       {kyc.explanation?.explained_by === 'model' && <p className="small">{kyc.explanation.text}</p>}
-      {kyc.identity_reasons?.length > 0 && (
-        <p className="small">Identity indicators: {kyc.identity_reasons.join('; ')}.</p>
+      {kyc.band === 'NOT_CHECKED' ? (
+        <Alert tone="info">
+          <p className="small">
+            <strong>Identity check incomplete.</strong> The ID number could not be read, so it was not compared with
+            other accounts. Only the uploaded file was compared, and it matched no other account. Read the number on
+            the image before deciding.
+          </p>
+        </Alert>
+      ) : (
+        kyc.identity_reasons?.length > 0 && (
+          <p className="small">Identity indicators: {kyc.identity_reasons.join('; ')}.</p>
+        )
       )}
       {kyc.reasons?.length > 0 ? (
         <ul className="fraud-signals">

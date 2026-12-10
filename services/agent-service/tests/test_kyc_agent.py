@@ -27,14 +27,22 @@ def reason(code="NAME_MISMATCH", severity="high", text="The name on the document
     }
 
 
+IDENTITY_REASONS = {
+    "MEDIUM": ["ID number on 1 other account(s)"],
+    "HIGH": ["ID number on 1 other account(s)"],
+    "NOT_CHECKED": ["identity check incomplete: the ID number could not be read, so it was not compared with other "
+                    "accounts (only the uploaded file was compared, and it matched no other account)"],
+}  # fmt: skip
+
+
 def assessed(services, note, band="LOW", reasons=(), status="ASSESSED", missing=()):
     base = services.kyc_assessment(31)
     services.assessments[31] = {
         **base,
         "status": status,
         "note": note,
-        "identity": {"band": band, "reasons": ["ID number on 1 other account(s)"] if band != "LOW" else [],
-                     "signals_available": True},
+        "identity": {"band": band, "reasons": IDENTITY_REASONS.get(band, []), "signals_available": True,
+                     "id_compared": band != "NOT_CHECKED"},
         "reasons": list(reasons),
         "missing_information": list(missing),
         "recommended_actions": ["Confirm each listed item on the document image before deciding."],
@@ -54,6 +62,7 @@ LOOP = ["plan", "act", "plan", "assess"]  # one tool round: summary and assessme
     [
         ("LOOKS_CONSISTENT", "LOW", [], LOOP + ["explain", "finish"], "NORMAL"),
         ("NEEDS_ATTENTION", "LOW", [reason()], LOOP + ["explain", "finish"], "NORMAL"),
+        ("NEEDS_ATTENTION", "NOT_CHECKED", [reason("MISSING_ID_NUMBER")], LOOP + ["explain", "finish"], "NORMAL"),
         ("NEEDS_ATTENTION", "MEDIUM", [reason("ID_IN_USE")], LOOP + ["identity_risk", "explain", "finish"], "NORMAL"),
         ("LIKELY_INVALID", "HIGH", [reason("ID_IN_USE"), reason("DUPLICATE_DOCUMENT")],
          LOOP + ["identity_risk", "explain", "finish"], "HIGH"),
@@ -240,3 +249,19 @@ def test_no_identity_data_or_tokens_in_state_or_databases(client, services):
         blob = path.read_bytes()
         for leaked in (b"Asha Verma", b"Ravi Verma", token):
             assert leaked not in blob, (path.name, leaked)
+
+
+def test_unreadable_id_number_is_explained_as_not_checked(client, services):
+    assessed(services, "NEEDS_ATTENTION", "NOT_CHECKED", [reason("MISSING_ID_NUMBER"), reason("NAME_MISMATCH")])
+    run = start(client, "kyc_review", 31)
+    k = run["state"]["kyc"]
+    assert (k["band"], k["id_compared"], k["priority"]) == ("NOT_CHECKED", False, "NORMAL")
+    assert "identity_risk" not in kyc_path(run)  # no positive indicator: nothing to escalate
+    route = [t for t in run["state"]["trace"] if t.get("to") == "explain"][-1]
+    assert "not checked" in route["reason"]
+    text = " ".join(p["text"] for p in run["state"]["draft"]["points"])
+    assert "not checked, because the ID number could not be read" in text
+    assert "Identity check: identity check incomplete" in text and "LOW" not in text
+    queue = client.get("/agents/review-tasks", params={"band": "NOT_CHECKED"}, headers=ADMIN).json()
+    assert [(t["subject_id"], t["risk_band"]) for t in queue] == [(31, "NOT_CHECKED")]
+    assert client.get("/agents/review-tasks", params={"band": "LOW"}, headers=ADMIN).json() == []

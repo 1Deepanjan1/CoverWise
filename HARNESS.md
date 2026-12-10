@@ -342,6 +342,10 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 - **Bug found by the browser check and fixed:** `GET /agents/review-tasks?status=RESOLVED` returned 500 because five P0-era drafts store `"fraud": "NOT_SCORED"` (a string); the P1 band helper assumed a dict. Regression test added (fails without the fix).
 - **Evaluation caveat:** the cases were written with kyc-v1. The one difference (K20, a name with only an initial) is kept: the existing name check accepts it, so the note is LOOKS_CONSISTENT where a reviewer might want attention.
 
+**Identity band NOT_CHECKED (2026-12-10, after run 8).** A manual test found a wrong PAN (no readable ID number, someone else's name, no DOB) shown as identity risk LOW: the duplicate check could not compare a number it never read. The band is now NOT_CHECKED in that case, with the reason; positive indicators keep MEDIUM/HIGH; other rules unchanged.
+- customer-service 85 passed (new: unreadable number -> NOT_CHECKED, shared file / 2 rejections / both still MEDIUM/HIGH, NO_TEXT and CHECK_FAILED, read number stays LOW); evaluation 23 cases (K19 now NOT_CHECKED; K21 the reported case, K22/K23 positive indicators kept), agreement 0.96, band 1.00.
+- agent-service 83 passed (short path with "not checked" route reason, draft says "not checked, because the ID number could not be read", queue `band=NOT_CHECKED` filter). Vitest 93 passed ("Identity risk: Not checked" badge and explanation in the KYC panel, queue label, filter option).
+
 **CI run 8** (48539128978, `6b4f2a3`, `3539ba8`, `88ccc6c` pushed to main with approval, 2026-12-10, `CI_PUBLISH=false`): green.
 - **Unit job:** passed (ruff, 11 services + common, offline contracts, ESLint, Vitest, vite build). Only the older frontend fast-refresh lint warnings were annotated.
 - **Images:** registry preflight passed; all 14 images built, and their layers, config and history were scanned. Publishing was skipped.

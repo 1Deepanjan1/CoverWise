@@ -106,13 +106,43 @@ def test_pending_and_unreadable_documents_get_no_note():
         (("ID_IN_USE", "DUPLICATE_DOCUMENT"), signals(1, 1), 0, "HIGH", "LIKELY_INVALID"),
         (("ID_IN_USE",), signals(id_shared=1), 1, "HIGH", "LIKELY_INVALID"),
         ((), signals(id_shared=1), 0, "MEDIUM", "NEEDS_ATTENTION"),  # counted even when this file had no finding
+        # ID number unreadable: "no match" only covers the file, so LOW becomes NOT_CHECKED ...
+        (("MISSING_ID_NUMBER",), signals(), 0, "NOT_CHECKED", "NEEDS_ATTENTION"),
+        # ... but positive indicators are kept
+        (("MISSING_ID_NUMBER", "DUPLICATE_DOCUMENT"), signals(file_shared=1), 0, "MEDIUM", "NEEDS_ATTENTION"),
+        (("MISSING_ID_NUMBER",), signals(), 2, "MEDIUM", "NEEDS_ATTENTION"),
+        (("MISSING_ID_NUMBER", "DUPLICATE_DOCUMENT"), signals(file_shared=1), 1, "HIGH", "LIKELY_INVALID"),
     ],
 )
 def test_identity_band(codes, sig, rejected, band, note):
     r = kyc_assessment.assess(summary(*codes, rejected=rejected), sig)
     assert (r["identity"]["band"], r["note"]) == (band, note)
-    if band != "LOW":
-        assert any("fraud screen" in a for a in r["recommended_actions"])
+    assert any("fraud screen" in a for a in r["recommended_actions"]) == (band in ("MEDIUM", "HIGH"))
+    assert r["identity"]["id_compared"] is ("MISSING_ID_NUMBER" not in codes)
+
+
+def test_unreadable_id_number_is_not_checked_rather_than_low():
+    """Regression: a wrong PAN with no readable number, someone else's name and no DOB was shown as LOW risk."""
+    s = summary("MISSING_ID_NUMBER", "NAME_MISMATCH", "MISSING_DOB")
+    r = kyc_assessment.assess(s, signals())
+    assert (r["status"], r["note"], r["identity"]["band"]) == ("ASSESSED", "NEEDS_ATTENTION", "NOT_CHECKED")
+    assert r["identity"]["id_compared"] is False
+    assert r["identity"]["reasons"] == [kyc_assessment.ID_NOT_CHECKED_REASON]
+    assert "not compared with other accounts" in r["identity"]["reasons"][0]
+    assert kyc_assessment.ID_NOT_CHECKED_ACTION in r["recommended_actions"]
+    assert {x["code"] for x in r["reasons"]} == {"MISSING_ID_NUMBER", "NAME_MISMATCH", "MISSING_DOB"}
+
+
+@pytest.mark.parametrize("code", ["NO_TEXT", "CHECK_FAILED"])
+def test_manual_check_without_an_id_number_is_not_checked(code):
+    r = kyc_assessment.assess(summary(code), signals())
+    assert (r["status"], r["identity"]["band"]) == ("MANUAL_CHECK", "NOT_CHECKED")
+    assert kyc_assessment.ID_NOT_CHECKED_ACTION in r["recommended_actions"]
+
+
+def test_read_id_number_with_no_indicators_stays_low():
+    r = kyc_assessment.assess(summary("NAME_MISMATCH"), signals())
+    assert r["identity"] == {**r["identity"], "band": "LOW", "reasons": [], "id_compared": True}
 
 
 def test_signals_unavailable_is_reported():

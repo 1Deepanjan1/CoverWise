@@ -308,13 +308,16 @@ def draft(state: dict) -> dict:
     if kind == CaseKind.KYC_REVIEW and kyc.get("status") == "ASSESSED":
         points.append(
             {
-                "text": f"AI KYC note (advisory): {kyc['note']}, identity risk {kyc['band']}, "
+                "text": f"AI KYC note (advisory): {kyc['note']}, identity risk {kyc_band_text(kyc)}, "
                 f"{len(kyc.get('reasons') or [])} finding(s)"
                 + (" - flagged for priority review." if kyc.get("priority") == "HIGH" else "."),
                 "evidence": kyc.get("evidence"),
             }
         )
         points += [{"text": f"{r['code']}: {r['reason']}", "evidence": kyc.get("evidence")} for r in kyc["reasons"]]
+        if kyc.get("band") == "NOT_CHECKED":
+            reasons = "; ".join(kyc.get("identity_reasons") or [])
+            points.append({"text": f"Identity check: {reasons}.", "evidence": kyc.get("evidence")})
         if kyc.get("missing_information"):
             points.append(
                 {"text": "Missing: " + ", ".join(kyc["missing_information"]) + ".", "evidence": kyc.get("evidence")}
@@ -382,3 +385,10 @@ def draft(state: dict) -> dict:
         "unavailable": failed,
         "notes": [ADVISORY_NOTE] + ([FRAUD_NOTE] if fraud else []) + ([KYC_NOTE] if kyc else []) + [P0_NOTE],
     }
+
+
+def kyc_band_text(kyc: dict) -> str:
+    """NOT_CHECKED reads as what it is: the ID number was never compared with other accounts."""
+    if kyc.get("band") == "NOT_CHECKED":
+        return "not checked, because the ID number could not be read"
+    return str(kyc.get("band"))

@@ -10,7 +10,7 @@
 The person decides on the existing KYC review endpoint; record_outcome then reads what they decided.
 """
 
-from .agents import evidence, evidence_key
+from .agents import evidence, evidence_key, kyc_band_text
 from .explain import grounded
 from .state import new_id
 from .tools import KYC
@@ -60,6 +60,7 @@ def assess(state: dict) -> dict:
         "band": identity.get("band"),
         "identity_reasons": identity.get("reasons") or [],
         "signals_available": identity.get("signals_available", False),
+        "id_compared": identity.get("id_compared", True),
         "doc_type": data.get("doc_type"),
         "verification_status": data.get("verification_status"),
         "review_decision": data.get("review_decision"),
@@ -109,11 +110,13 @@ def template(kyc: dict) -> str:
     if status != "ASSESSED":
         return UNAVAILABLE_ACTION
     reasons = kyc.get("reasons") or []
-    head = f"The {kyc.get('doc_type') or 'ID'} submission {NOTE_TEXT[kyc['note']]}; identity risk is {kyc['band']}"
+    risk = kyc_band_text(kyc)
+    head = f"The {kyc.get('doc_type') or 'ID'} submission {NOTE_TEXT[kyc['note']]}; identity risk is {risk}"
     parts = [head + (f", from {len(reasons)} finding(s)." if reasons else ": no findings to follow up.")]
     parts += [f"{r['code']}: {r['reason']}" for r in reasons]
     if kyc.get("identity_reasons"):
-        parts.append("Identity indicators: " + "; ".join(kyc["identity_reasons"]) + ".")
+        label = "Identity check" if kyc.get("band") == "NOT_CHECKED" else "Identity indicators"
+        parts.append(f"{label}: " + "; ".join(kyc["identity_reasons"]) + ".")
     if kyc.get("missing_information"):
         parts.append("Missing: " + ", ".join(kyc["missing_information"]) + ".")
     return " ".join(parts)
@@ -123,7 +126,8 @@ def _sources(kyc: dict) -> dict[int, str]:
     reasons = kyc.get("reasons") or []
     sources = {i: f"{r['code']}: {r['reason']}" for i, r in enumerate(reasons, start=1)}
     sources[len(reasons) + 1] = (
-        f"The overall note is {kyc['note']} and the identity risk band is {kyc['band']}, from {len(reasons)} findings."
+        f"The overall note is {kyc['note']} and the identity risk is {kyc_band_text(kyc)}, "
+        f"from {len(reasons)} findings."
     )
     return sources
 

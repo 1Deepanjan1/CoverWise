@@ -88,6 +88,19 @@ describe('KycAiNotePanel', () => {
     expect(screen.queryByRole('button', { name: /matched/i })).not.toBeInTheDocument(); // decide first
   });
 
+  it('shows an unreadable ID number as "Not checked" with the reason, never as LOW', () => {
+    const notChecked = {
+      band: 'NOT_CHECKED',
+      identity_reasons: ['identity check incomplete: the ID number could not be read'],
+      reasons: [{ code: 'MISSING_ID_NUMBER', reason: 'The ID number could not be read.', evidence: [] }],
+    };
+    render(<KycAiNotePanel check={check({ run: run('WAITING_REVIEW', { ...KYC, ...notChecked }) })} decided={false} />);
+    expect(screen.getByText('Identity risk: Not checked')).toBeInTheDocument();
+    expect(screen.queryByText(/LOW identity risk/)).not.toBeInTheDocument();
+    expect(screen.getByText('Identity check incomplete.')).toBeInTheDocument();
+    expect(screen.getByText(/was not compared with\s+other accounts/)).toBeInTheDocument();
+  });
+
   it('records whether the note matched only after the admin decided', async () => {
     const c = check({ run: run('WAITING_REVIEW') });
     render(<KycAiNotePanel check={c} decided />);
@@ -126,6 +139,15 @@ describe('AI review queue', () => {
     expect(within(rows[2]).getByText('agreed with AI')).toBeInTheDocument();
     await userEvent.click(within(rows[1]).getByRole('button', { name: /Open KYC review/ }));
     expect(onOpen).toHaveBeenCalledWith(TASK);
+  });
+
+  it('labels a "Not checked" identity risk in the queue and can filter on it', async () => {
+    const onFilter = vi.fn();
+    render(<AiReviewQueue tasks={[{ ...TASK, risk_band: 'NOT_CHECKED' }]} onOpen={vi.fn()} />);
+    expect(within(screen.getAllByRole('row')[1]).getByText('Identity risk: Not checked')).toBeInTheDocument();
+    render(<AiReviewFilters filters={{ status: 'OPEN', kind: '', band: '' }} onFilter={onFilter} />);
+    await userEvent.selectOptions(screen.getByLabelText('Risk'), 'NOT_CHECKED');
+    expect(onFilter).toHaveBeenCalledWith('band', 'NOT_CHECKED');
   });
 
   it('filters by status, kind and risk band', async () => {

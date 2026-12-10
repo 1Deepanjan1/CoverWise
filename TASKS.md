@@ -304,6 +304,7 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Fix:** review-task listing returned 500 on P0-era drafts (`"fraud": "NOT_SCORED"`), a P1 bug; regression test added.
   - **Tests:** unit runner green (customer 76, agent 81, 120 contracts), Vitest 91, live 167 passed / 2 skipped; customer 77 after the wording fix.
   - **Pushed with approval** (`6b4f2a3`, `3539ba8`, `88ccc6c`); **CI run 8 (48539128978) green:** 14 images built and scanned, live Compose suites (KYC e2e, fraud e2e, agents, restart recovery, core app) passed. `CI_PUBLISH=false`, nothing published.
+  - **Identity band NOT_CHECKED** (local): an unreadable ID number no longer shows LOW identity risk; reason and next step explain the incomplete check; UI badge, panel note and filter; regression tests and 3 new evaluation cases.
 - [ ] P3 Claim Assessment Agent.
 - [ ] P4 Customer Support Agent (assistant integration, escalations).
 - [ ] P5 Multi-agent hardening, evaluations.

@@ -281,7 +281,8 @@ def kyc_assess(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
     elif band in ("MEDIUM", "HIGH"):
         update = _route("identity_risk", f"duplicate identity indicators: band {band}", KYC)
     else:
-        update = _route("explain", f"note {result['note']}, identity risk LOW: short path", KYC)
+        risk = "not checked (ID number unreadable)" if band == "NOT_CHECKED" else "LOW"
+        update = _route("explain", f"note {result['note']}, identity risk {risk}: short path", KYC)
     # the stored check findings stand in only when no assessment is available
     found = kyc.findings(result) if result["status"] != "UNAVAILABLE" else agents.kyc_findings(state)
     return {"kyc": result, "findings": found, **update}

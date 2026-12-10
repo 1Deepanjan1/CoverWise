@@ -64,9 +64,20 @@
      "expect": {"note": "NEEDS_ATTENTION", "band": "MEDIUM"}},
     {"id": "K19", "description": "Blank or unreadable scan", "doc_type": "PAN",
      "lines": ["SPECIMEN"],
-     "expect": {"note": null, "status": "MANUAL_CHECK", "band": "LOW", "codes": ["NO_TEXT"]}},
+     "expect": {"note": null, "status": "MANUAL_CHECK", "band": "NOT_CHECKED", "codes": ["NO_TEXT"]}},
     {"id": "K20", "description": "Name spelled with an initial only", "doc_type": "PAN",
      "lines": ["SPECIMEN - FICTIONAL TEST DOCUMENT", "INCOME TAX DEPARTMENT (SAMPLE)", "Permanent Account Number Card", "{PAN}", "Name", "A VERMA", "Father's Name", "RAMESH VERMA", "Date of Birth", "15/08/1990"],
-     "expect": {"note": "NEEDS_ATTENTION", "band": "LOW"}}
+     "expect": {"note": "NEEDS_ATTENTION", "band": "LOW"}},
+    {"id": "K21", "description": "Wrong PAN scan: no readable ID number, someone else's name, no date of birth", "doc_type": "PAN",
+     "lines": ["SPECIMEN - FICTIONAL TEST DOCUMENT", "INCOME TAX DEPARTMENT (SAMPLE)", "Permanent Account Number Card", "Name", "NIKHIL RAO", "Father's Name", "SURESH RAO"],
+     "expect": {"note": "NEEDS_ATTENTION", "band": "NOT_CHECKED", "codes": ["MISSING_ID_NUMBER", "NAME_MISMATCH", "MISSING_DOB"]}},
+    {"id": "K22", "description": "No readable ID number, but the same file is on another account", "doc_type": "PAN",
+     "lines": ["SPECIMEN - FICTIONAL TEST DOCUMENT", "INCOME TAX DEPARTMENT (SAMPLE)", "Permanent Account Number Card", "Name", "ASHA VERMA", "Date of Birth", "15/08/1990"],
+     "others": [{"same_user": false, "same_file": true}],
+     "expect": {"note": "NEEDS_ATTENTION", "band": "MEDIUM", "codes": ["MISSING_ID_NUMBER", "DUPLICATE_DOCUMENT"]}},
+    {"id": "K23", "description": "No readable ID number after two rejected submissions", "doc_type": "PAN",
+     "lines": ["SPECIMEN - FICTIONAL TEST DOCUMENT", "INCOME TAX DEPARTMENT (SAMPLE)", "Permanent Account Number Card", "Name", "ASHA VERMA", "Date of Birth", "15/08/1990"],
+     "rejected_before": 2,
+     "expect": {"note": "NEEDS_ATTENTION", "band": "MEDIUM", "codes": ["MISSING_ID_NUMBER"]}}
   ]
 }

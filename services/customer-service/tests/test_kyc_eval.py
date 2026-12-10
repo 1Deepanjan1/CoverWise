@@ -17,9 +17,9 @@ def metrics():
 
 def test_cases_cover_every_note_band_and_the_manual_path(metrics):
     got = {r["got"] for r in metrics["rows"]}
-    assert metrics["count"] >= 15
+    assert metrics["count"] >= 23
     assert {n for n, _ in got} >= {"LOOKS_CONSISTENT", "NEEDS_ATTENTION", "LIKELY_INVALID", None}
-    assert {b for _, b in got} == {"LOW", "MEDIUM", "HIGH"}
+    assert {b for _, b in got} == {"LOW", "MEDIUM", "HIGH", "NOT_CHECKED"}
 
 
 def test_agreement_with_the_expected_review(metrics):

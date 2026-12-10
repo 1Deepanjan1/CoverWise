@@ -17,7 +17,10 @@ Outputs
                     rejected submission;
            MEDIUM - the ID number or the file is on another account, or two or more rejected submissions, or the
                     same file as a rejected submission;
-           LOW    - none of these.
+           LOW    - none of these, and the ID number was read and compared with other accounts;
+           NOT_CHECKED - none of these, but the ID number could not be read (MISSING_ID_NUMBER, NO_TEXT or
+                    CHECK_FAILED), so it was never compared with other accounts. Only the file was compared. Any
+                    positive indicator (shared file, rejected submissions) still gives MEDIUM or HIGH as above.
 - reasons (one per finding, each cited to the finding code), missing information and next steps for the admin.
 """
 
@@ -166,10 +169,20 @@ MANUAL_ACTION = "Automatic checks did not produce a usable result: check the doc
 PENDING_ACTION = "Automatic checks are still running: run the AI review again once they finish."
 ADVISORY_ACTION = "This note is advisory: decide on the evidence with the existing KYC review."
 SEVERITY = {"flag": "high", "review": "medium", "info": "low"}
+ID_UNREAD_CODES = ("MISSING_ID_NUMBER", "NO_TEXT", "CHECK_FAILED")
+ID_NOT_CHECKED_REASON = (
+    "identity check incomplete: the ID number could not be read, so it was not compared with other accounts "
+    "(only the uploaded file was compared, and it matched no other account)"
+)
+ID_NOT_CHECKED_ACTION = (
+    "Identity check incomplete: read the ID number on the image; a clearer copy lets the automatic duplicate check "
+    "compare it with other accounts."
+)
 
 
 def identity_band(codes: set[str], id_shared: int, file_shared: int, rejected: int) -> tuple[str, list[str]]:
-    """Duplicate-identity risk from counts only. Returns (band, reasons)."""
+    """Duplicate-identity risk from counts only. Returns (band, reasons). NOT_CHECKED replaces LOW when the ID number
+    could not be read, because then "no match" only covers the file."""
     id_hit = id_shared > 0 or "ID_IN_USE" in codes
     file_hit = file_shared > 0 or "DUPLICATE_DOCUMENT" in codes
     reasons = []
@@ -185,6 +198,8 @@ def identity_band(codes: set[str], id_shared: int, file_shared: int, rejected: i
         return "HIGH", reasons
     if id_hit or file_hit or rejected >= 2 or "SAME_AS_REJECTED" in codes:
         return "MEDIUM", reasons
+    if any(c in codes for c in ID_UNREAD_CODES):
+        return "NOT_CHECKED", [ID_NOT_CHECKED_REASON]
     return "LOW", reasons
 
 
@@ -227,7 +242,12 @@ def assess(summary: dict, signals: dict | None) -> dict:
         "doc_type": summary.get("doc_type"),
         "verification_status": summary.get("verification_status"),
         "review_decision": summary.get("review_decision"),
-        "identity": {"band": band, "reasons": identity_reasons, "signals_available": bool(signals)},
+        "identity": {
+            "band": band,
+            "reasons": identity_reasons,
+            "signals_available": bool(signals),
+            "id_compared": not any(c in codes for c in ID_UNREAD_CODES),
+        },
         "reasons": reasons,
         "missing_information": missing,
         "categories": sorted({r["category"] for r in reasons}),
@@ -239,7 +259,7 @@ def assess(summary: dict, signals: dict | None) -> dict:
     if status_now == "PENDING":
         return {**base, "status": "CHECKS_PENDING", "note": None, "recommended_actions": [PENDING_ACTION]}
     if "CHECK_FAILED" in codes or "NO_TEXT" in codes:
-        actions = [MANUAL_ACTION] + [r["next_step"] for r in reasons] + [ADVISORY_ACTION]
+        actions = [MANUAL_ACTION] + [r["next_step"] for r in reasons] + _identity_actions(band) + [ADVISORY_ACTION]
         return {**base, "status": "MANUAL_CHECK", "note": None, "recommended_actions": _unique(actions)}
 
     hard = any(r["hard_failure"] for r in reasons)
@@ -252,10 +272,17 @@ def assess(summary: dict, signals: dict | None) -> dict:
         note = "LOOKS_CONSISTENT"
     actions = [HIGH_IDENTITY_ACTION if note == "LIKELY_INVALID" and not hard else NOTE_ACTIONS[note]]
     actions += [r["next_step"] for r in reasons if r["severity"] != "low"]
-    if band != "LOW":
-        actions.append("Identity risk: check this customer's open claims with a fraud screen.")
+    actions += _identity_actions(band)
     actions.append(ADVISORY_ACTION)
     return {**base, "status": "ASSESSED", "note": note, "recommended_actions": _unique(actions)}
+
+
+def _identity_actions(band: str) -> list[str]:
+    if band in ("MEDIUM", "HIGH"):
+        return ["Identity risk: check this customer's open claims with a fraud screen."]
+    if band == "NOT_CHECKED":
+        return [ID_NOT_CHECKED_ACTION]
+    return []
 
 
 def _unique(items: list[str]) -> list[str]:

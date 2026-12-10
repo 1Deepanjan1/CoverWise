@@ -172,7 +172,7 @@ def _risk_band(task: ReviewTask) -> str | None:
 def review_tasks(
     status: Literal["OPEN", "RESOLVED"] = "OPEN",
     kind: str | None = None,
-    band: Literal["LOW", "MEDIUM", "HIGH"] | None = None,
+    band: Literal["LOW", "MEDIUM", "HIGH", "NOT_CHECKED"] | None = None,
     admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(database.session),
 ):

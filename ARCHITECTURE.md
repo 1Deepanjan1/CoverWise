@@ -676,7 +676,7 @@ Advisory notes on KYC submissions for admins. **The assessment is deterministic 
 | duplicates | `DUPLICATE_DOCUMENT`, `ID_IN_USE`, `SAME_AS_REJECTED` | no |
 | missing | `MISSING_ID_NUMBER`, `MISSING_NAME`, `MISSING_DOB`, `PROFILE_DOB_MISSING`, `NO_TEXT`, `CHECK_FAILED` | no |
 
-- **Identity band** (duplicate-identity indicators, replacing the plan's "Fraud agent in identity mode"): HIGH if the ID number *and* the file are on other accounts, or either is and the customer already has a rejected submission; MEDIUM if either is shared, the customer has 2+ rejected submissions, or the file matches a rejected one; otherwise LOW.
+- **Identity band** (duplicate-identity indicators, replacing the plan's "Fraud agent in identity mode"): HIGH if the ID number *and* the file are on other accounts, or either is and the customer already has a rejected submission; MEDIUM if either is shared, the customer has 2+ rejected submissions, or the file matches a rejected one; otherwise LOW. **NOT_CHECKED** (2026-12-10) replaces LOW when the ID number could not be read (`MISSING_ID_NUMBER`, `NO_TEXT`, `CHECK_FAILED`): the number was never compared with other accounts, so "no match" only covers the file. Positive indicators still give MEDIUM/HIGH. The assessment carries `identity.id_compared` and the reason; the note logic is unchanged (the missing number already makes it NEEDS_ATTENTION), the route takes the short path, and the admin UI shows "Identity risk: Not checked" with an "identity check incomplete" explanation; the AI review filter offers it.
 - **Status:** `CHECKS_PENDING` (automatic checks still running) and `MANUAL_CHECK` (`CHECK_FAILED` or no readable text) give no note; otherwise `ASSESSED`.
 - **Note:** `LIKELY_INVALID` if any hard failure or band HIGH; `NEEDS_ATTENTION` if any high/medium-severity reason, band MEDIUM or missing information; otherwise `LOOKS_CONSISTENT`.
 - Each reason carries code, category, severity, reason, evidence (`{type: "finding", ref: submission_id, detail: code}`) and next step. The result also lists missing information (including a document file deleted under the retention policy), recommended actions, the rules version and a disclaimer. No wording approves or rejects (test).
@@ -686,7 +686,7 @@ Advisory notes on KYC submissions for admins. **The assessment is deterministic 
 plan <-> act  (tools: kyc_submission_summary, kyc_assessment)
    -> assess -(pending / manual / unavailable)------------------------> finish
             -(band MEDIUM or HIGH)-> identity_risk -> explain -> finish
-            -(band LOW: short path)---------------> explain -> finish
+            -(band LOW / NOT_CHECKED: short path)-> explain -> finish
 finish -> assemble -> human_review (interrupt) -> resume -> record_outcome
 ```
 - `assess` copies the assessment into the shared state (`kyc`) and adds one finding per reason. If the tool fails it reports `UNAVAILABLE` and falls back to the stored finding codes.
