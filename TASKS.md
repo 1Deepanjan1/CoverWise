@@ -287,13 +287,14 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Native harness:** port 8011.
   - **Tests:** 44 agent-service, 7 endpoint, 2 gateway, 5 compose contract, 2 live e2e.
   - **Not in P0:** frontend changes (the UI arrives with the agents that have something to show: P1–P4). The fraud-input endpoints move to P1.
-- [x] P1 Fraud Detection Agent (local commit, not pushed; 2026-12-09).
+- [x] P1 Fraud Detection Agent (2026-12-09; on `main` since 2026-12-10, CI run 7 green).
   - **Scorer:** `claims-service/app/fraud.py` (fraud-v1): 21 documented signals over documents, timing, history, amounts and identity; bands LOW/MEDIUM/HIGH; reasons, evidence and next steps for every signal.
   - **Endpoints:** claims `GET /internal/claims/{id}/fraud-signals`, customer `GET /internal/customers/{id}/kyc-signals` (read-only, internal token, no identities). Review-bundle NAME_MISMATCH messages no longer carry names (fixes a P0 data-minimisation gap).
   - **Agent:** `fraud_signals` tool (Fraud agent only); subgraph plan <-> act -> score -> explain -> escalate (HIGH) with conditional edges; grounded model explanation with template fallback (fake provider = template); review tasks carry `risk_band` and `priority`, filterable by band.
   - **Admin UI:** "Fraud risk check" panel in claim review (AI suggestion, advisory) and a "High fraud risk (AI)" claims filter. Customer views unchanged.
   - **Evaluation:** 32 synthetic scenarios (`data-seed/agents/fraud_scenarios.json`), gate test and report.
-  - **Tests:** unit runner green, Vitest 79, live 166 passed. Not pushed; `CI_PUBLISH=false`.
+  - **Tests:** unit runner green, Vitest 79, live 166 passed.
+  - **Pushed with approval** (`6e44242`, `e4b0d6c`); **CI run 7 (48488203791) green:** 14 images built and scanned, live Compose suites (fraud e2e, agents, restart recovery, core app) passed. `CI_PUBLISH=false`, nothing published.
 - [ ] P2 KYC Verification Agent + admin AI review UI.
 - [ ] P3 Claim Assessment Agent.
 - [ ] P4 Customer Support Agent (assistant integration, escalations).

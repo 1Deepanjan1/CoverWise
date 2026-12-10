@@ -320,3 +320,9 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 - **Live fraud e2e** (`tests/e2e/test_agents.py`): two customers upload the same bill file; the admin's `fraud_screen` run is HIGH (`DUPLICATE_FILE_OTHER_CUSTOMER` +65), escalated, explained from the template, with no names in the assessment. The claim stays `SUBMITTED`, the case shows in `review-tasks?band=HIGH`, and the customer gets 404/403 on the run, the queue and the internal endpoint.
 - **Browser check:** admin claims queue -> "High fraud risk (AI)" lists the flagged claims; the review dialog shows the "Fraud risk check" panel (band, score, signals with evidence, next steps, advisory notice); no console errors.
 - **Evaluation caveat:** the scenarios were written with the weights. The first run found two misses (a customer reusing their own document plus one more 20-point signal scored 60) and a signal without evidence; the same-customer duplicate weight went 40 -> 45 and the no-documents signal now cites the claim. Perfect scores here show consistency with the documented rules, not real-world accuracy.
+
+**CI run 7** (48488203791, `e4b0d6c` pushed to main with approval, 2026-12-10, `CI_PUBLISH=false`): green.
+- **Unit job:** passed (ruff, 11 services + common, offline contracts, ESLint, Vitest, vite build). Only the older frontend fast-refresh lint warnings were annotated.
+- **Images:** registry preflight passed; all 14 images built, and their layers, config and history were scanned. Publishing was skipped.
+- **Live Docker Compose tests:** passed. That includes the P1 fraud e2e (two customers share a bill: HIGH, escalated, claim unchanged, 404/403 for the customer) with the PostgreSQL checkpointer, the P0 agent tests, the paused-workflow restart check and the core suites.
+- **Evidence:** step results and annotations. Job logs need a GitHub sign-in, so per-test counts were not read.
