@@ -57,6 +57,7 @@ class Citation(BaseModel):
     section: str
     page_from: int
     page_to: int
+    plan_id: int | None = None  # the plan the cited document belongs to; None = a general document
 
 
 class ChatResponse(BaseModel):

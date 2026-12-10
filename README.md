@@ -18,7 +18,9 @@ All companies, plans, people, documents and payments are made up. Payments are s
 | pgvector (PostgreSQL 16 + HNSW + full-text) code path | ✅ Verified in an isolated test container (23/23 tests) |
 | Azure OpenAI cost guards: daily token cap, retry and concurrency accounting, output cap | ✅ Implemented and tested offline |
 | **Real Azure OpenAI** (gpt-4.1-mini + text-embedding-3-small) | ⏳ **Pending.** Code is ready; the Azure resource and deployments haven't been created yet |
-| AI Phases 2–5 (agentic claims assistant, Redis, AI security/evaluation, AKS/CI/CD) | 📋 Planned. See the [roadmap](docs/enterprise-ai-architecture.html#roadmap) |
+| Multi-agent AI (LangGraph agent-service): Fraud Detection, KYC Verification, Claim Assessment and Customer Support agents, human review, checkpointing, hardening | ✅ Implemented and tested offline with the fake provider (P0–P5); advisory only, a person decides |
+| CI/CD (GitHub Actions: lint, tests, 14 image builds and scans, live Compose tests, restart recovery) | ✅ Running on `main`; image publishing switched off (`CI_PUBLISH=false`) |
+| Real Azure OpenAI for the agents (P6) | ⏳ Pending approval |
 
 ## Architecture
 ```
@@ -185,6 +187,13 @@ Microsoft lists gpt-4.1-mini as deprecated, retiring 2027-04-14, so plan to swit
 - **When the cap is reached:** the API returns `429 AI_BUDGET_EXCEEDED` instead of calling Azure.
 - **Monitoring:** `.\scripts\ai-usage.ps1` shows today's tokens and estimated cost.
 
+## Multi-agent AI (LangGraph)
+`agent-service` runs four agents with LangGraph (shared state, tool calling, conditional routing, checkpointing). They only read, never decide: every admin case stops for a person, who decides on the existing KYC or claim screens.
+- **Fraud Detection** and **KYC Verification**: deterministic scores and notes from claims-service and customer-service, explained with their evidence.
+- **Claim Assessment**: deterministic rules plus cited policy wording; the Fraud agent runs inside it; a quality gate can only make the suggestion more cautious.
+- **Customer Support** (in **Ask CoverWise** for signed-in customers): the customer's own claims, policies, payments and KYC; policy answers with citations from *their* plan's documents (it asks which policy when several match); clarifying questions; **Talk to a person** escalations, resolved in **Admin › AI review**. It cannot change anything.
+Admins review agent work in **Admin › AI review**. Details: [ARCHITECTURE.md §21](ARCHITECTURE.md), plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md).
+
 ## Testing
 ```powershell
 .\scripts\lint.ps1
@@ -201,8 +210,8 @@ Microsoft lists gpt-4.1-mini as deprecated, retiring 2027-04-14, so plan to swit
 | Script | What it runs | Last result |
 |---|---|---|
 | `lint.ps1` | Ruff + ESLint | 0 errors |
-| `test.ps1` | Unit tests: 12 pytest suites + Vitest (no running stack needed) | 273 backend + 70 frontend passed |
-| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant, claim documents, KYC, rate limits and lockout | 42 passed |
+| `test.ps1` | Unit tests: 13 pytest suites (agent-service includes the agent evaluations) + offline contract tests + Vitest (no running stack needed) | 593 backend + 123 contract + 110 frontend passed |
+| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant, claim documents, KYC, the four agents, rate limits and lockout | 174 passed, 6 skipped (restart phases, run around a restart) |
 | `ai-eval.ps1 [-Answers]` | Retrieval evaluation on 67 golden questions plus an access-leak probe. `-Answers` adds the answer evaluation (grounding, citations, 10 refusal cases) | hit@1 0.985, recall@6 1.00, 0 leaks; answers: citation accuracy 0.97, refusals 10/10 (fake provider) |
 | `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |
 

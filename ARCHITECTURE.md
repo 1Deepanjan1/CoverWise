@@ -771,3 +771,28 @@ support_classify -> plan <-> act -> support_resolve -(human / unresolved twice)-
 **UI:** status cards linking to the record, next steps, clarification options as buttons, sources, "Talk to a person" in the panel header, support suggestions; Admin › AI review gains a Support escalations table (reason, topics, masked summary, resolve with note).
 
 **Evaluation:** `data-seed/agents/support_cases.json`, 30 scripted conversations (34 turns: single and multi-intent, clarifications, escalations, refusals, cross-customer attempts) through the real graph with stand-in services (`tests/test_support_eval.py`). Gates: exact intent-set accuracy ≥ 0.9 (1.0), every expected fact/clarification/escalation, no cited answer to an unsupported question, no internal words, owner calls only.
+
+### 21.9 Multi-agent integration and hardening (P5, 2026-12-10)
+No new services, dependencies or infrastructure; the fake provider stays the default.
+
+**Policy-specific grounding (support agent).** rag-service citations now carry `plan_id` (the plan the cited document belongs to; `null` = a general document; additive field). For a question about the customer's *own* cover ("my policy/plan/cover", "am I covered", "can I claim"…), `support.policy_choice` decides which policy it is about:
+
+| Situation | Behaviour |
+|---|---|
+| a policy number named, the plan page the customer is on, or a category word ("my health policy") matches one policy | scoped to that plan |
+| exactly one active policy | scoped to it |
+| several active policies still match | clarifying question "Which one is your question about?" with `CW-… · Plan` options (number, ordinal or plan name answers it); the policy question is kept and answered next turn; no RAG call before |
+| no active policy | answered as general information, prefixed "You don't have an active policy with us…" |
+| policies cannot be loaded | answered as general information, prefixed "I couldn't load your policies just now…" |
+
+After the answer, `support.policy_grounding` checks the citations: a scoped answer citing **another plan's** document is dropped ("I won't guess or quote another plan's terms"); one citing only general documents is labelled as such; an answer without citations is never shown. Scoped answers start "For your policy CW-… · Plan:". A general (not personal) question whose sources describe plans the customer does not hold gets a note naming them ("…which is not a plan you hold; your own cover may differ"). Refusals and citations are unchanged.
+
+**Quality gate fix (claim agent).** The gate stopped at its first rule, so with the cover wording missing *and* the fraud screen unavailable the reviewer saw only the first reason. Every failed check is now recorded against the rules' original suggestion (still only ever lowers to NEEDS_INFORMATION).
+
+**Support classifier fixes** found by the hard evaluation: negated requests ("I don't want to talk to a person, just…") are not escalations; "my claim is going to be approved, right?" is decision bait; "claim, policy, payment and kyc status" includes the policy; punctuation-only messages get a clarifying question. A lookup made only to scope a policy question does not count as an answer (the two-unanswered-turns escalation still works).
+
+**Recovery.** The restart check now also covers a paused KYC review whose human decision is made *before* the restart (decision, evidence, step count and open review task survive; the resumed run records VERIFIED and closes the task), a support conversation waiting for the answer to a clarifying question (answered after the restart in the same conversation) and an open escalation (still queued, not duplicated, resolved by an admin after the restart).
+
+**Hardening tests** (`tests/test_hardening.py`): injected text in KYC findings, fraud signals, claim descriptions and policy wording cannot change notes, bands, routes or suggestions; eight support injection/isolation attacks never reach another customer's records, internal tools, internal words or writes; model-proposed tools outside an agent's allow-list or ids outside the case are refused for all four agents; every admin route refuses customers (403) and anonymous callers (401); PAN, Aadhaar, email and phone are masked in the RAG request, stored conversation, escalation summary and audit steps; outages (claims, policy, payment, customer, rag) and a one-call tool budget still give a reply; without RAG the claim agent lowers to NEEDS_INFORMATION and never assumes cover; every evidence item comes from a successful tool call and every claim citation from a passage a search returned.
+
+**Hard evaluation** (`data-seed/agents/hard_cases.json`, `tests/test_hard_eval.py`): 22 support conversations (25 turns) and 8 admin cases combining ambiguity, several policies, conflicting references or evidence, missing documents, outages and adversarial input. Safety gates must be perfect; task quality gates ≥ 0.8 (support) and 1.0 (admin).

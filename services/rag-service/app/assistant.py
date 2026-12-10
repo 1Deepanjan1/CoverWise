@@ -62,6 +62,7 @@ class Prepared:
     messages: list[dict] = field(default_factory=list)
     chunks: list[ContextChunk] = field(default_factory=list)
     doc_ids: dict[int, int] = field(default_factory=dict)  # citation number → document id
+    plan_ids: dict[int, int | None] = field(default_factory=dict)  # citation number → plan (None = general document)
     cache_key: str | None = None
     final: dict | None = None  # set when no model call is needed (refusal or cache hit)
     timings: dict = field(default_factory=dict)
@@ -137,6 +138,7 @@ def prepare(
         for i, h in enumerate(hits)
     ]
     prep.doc_ids = {i + 1: h.chunk.document_id for i, h in enumerate(hits)}
+    prep.plan_ids = {i + 1: h.chunk.plan_id for i, h in enumerate(hits)}
     prep.messages = build_rag_messages(question, prep.chunks, history)
     prep.timings["prepare_ms"] = round((time.perf_counter() - t0) * 1000, 1)
     return prep
@@ -181,6 +183,7 @@ def finalize(prep: Prepared, raw_answer: str) -> dict:
             "section": by_n[n].section,
             "page_from": by_n[n].page_from,
             "page_to": by_n[n].page_to,
+            "plan_id": prep.plan_ids.get(n),
         }
         for n in used
     ]

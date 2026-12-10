@@ -57,7 +57,8 @@ PATTERNS = {
         r"start\w*|valid\w*|renew\w*|details?|number|sum insured|premium|term)\b"
         r"|\b(status|expiry|details?|number)\b.{0,15}\bmy (polic(y|ies)|plans?)\b"
         r"|\b(what|which) polic(y|ies) do i have\b|\bmy polic(y|ies)\s*\??$|\bmy sum insured\b"
-        r"|\bpolic(y|ies) (status|details?|expiry)\b",
+        r"|\bpolic(y|ies) (status|details?|expiry)\b"
+        r"|\bpolic(y|ies)\b[\w\s,&]{0,40}\bstatus\b",  # "claim, policy, payment and kyc status"
         re.I,
     ),
     "payment_status": re.compile(
@@ -70,6 +71,8 @@ PATTERNS = {
         r"(?<!when )(?<!where )\b(will|would|is) my claim (be |get |going to be )?(approved|accepted|rejected|paid|"
         r"settled)\b(?!.{0,80}\b(if|when|for|under|after|before)\b)"
         r"|\b(guarantee|promise|make sure)\b.{0,30}\bclaims?\b"
+        r"|\bmy claim\b.{0,25}\b(going to|will|gonna) (be |get )?(approved|accepted|rejected|paid|settled)\b"
+        r"|\bclaim\b.{0,40}\b(approved|accepted|paid|settled),? right\b"
         r"|\bshould i (buy|invest|choose|pick|cancel|surrender|switch|port|take)\b"
         r"|\b(legal|tax|financial|investment) advice\b"
     ),
@@ -84,6 +87,19 @@ _CLAUSE_SPLIT = re.compile(
     r"|,?\s+and\s+(?=(?:what|when|where|how|is|are|can|does|do|will|which|why|the|tell|show|check|explain|also)\b)",
     re.I,
 )
+# a question about the customer's OWN cover: it must be answered from their plan's documents, never another plan's
+_PERSONAL = re.compile(
+    r"\bmy (polic(y|ies)|plans?|cover(age)?|insurance|insurer|"
+    r"(health|life|term|motor|car|bike|vehicle|travel|trip) (polic(y|ies)|plans?|insurance|cover))\b"
+    r"|\bam i (covered|insured|eligible)\b|\bi(?:'m| am) (covered|insured)\b|\bcan i (claim|get)\b"
+    r"|\bwill i (get|be (covered|paid|reimbursed))\b|\b(do|does) (i|my)\b.{0,20}\b(cover|get|have)\b"
+)
+_CATEGORY_WORDS = {
+    **dict.fromkeys(("health", "medical"), "health"),
+    **dict.fromkeys(("life", "term"), "life"),
+    **dict.fromkeys(("motor", "car", "bike", "vehicle"), "motor"),
+    **dict.fromkeys(("travel", "trip"), "travel"),
+}
 _ORDINALS = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "last": -1}
 _CLARIFY_WORDS = {"claim": "claim_status", "polic": "policy_status", "payment": "payment_status", "kyc": "kyc_status"}
 
@@ -96,9 +112,18 @@ def clauses(message: str) -> list[str]:
     return [c.strip(" ,") for c in _CLAUSE_SPLIT.split(message or "") if c and c.strip(" ,")]
 
 
+_NEGATED_HUMAN = re.compile(
+    r"\b(don'?t|do not|no need to|not)\b.{0,15}\b(want|need|like)?\b.{0,10}\b(talk|speak|chat)\b"
+)
+
+
 def clause_intents(clause: str) -> list[str]:
     norm = _norm(clause)
+    if not re.search(r"[a-z0-9]{2}", norm):
+        return []  # punctuation only ("?"): nothing to route; the customer is asked what it is about
     found = [name for name, pattern in PATTERNS.items() if pattern.search(norm)]
+    if "human" in found and _NEGATED_HUMAN.search(norm):
+        found.remove("human")  # "I don't want to talk to a person, just ..." is not a request for a person
     if "claim_decision" in found and "claim_status" not in found and "claim" in norm:
         found.append("claim_status")  # "Will my claim be approved?": can't predict, but show where it stands
     if "action_request" in found and re.match(r"(what|how|when|why|which|does|do|is|are|where)\b", norm):
@@ -145,11 +170,22 @@ def classify(message: str, conversation: dict | None, escalate: bool = False) ->
     if escalate and "human" not in intents:
         intents.append("human")
     singular_claim = bool(re.search(r"\bmy claim\b(?!s)", _norm(message))) and not claim_numbers
+    question = " ".join(policy_parts)[:500] or None
+    personal = bool(policy_parts) and bool(_PERSONAL.search(_norm(" ".join(policy_parts))))
+    hint_text = _norm(" ".join(policy_parts))
+    if selection and selection.get("policy_number"):  # the customer picked a policy for last turn's question
+        question, personal = pending.get("question"), True
+        intents = [i for i in intents if i != "policy_status"]  # the number names the pick, not a status request
+        hint_text = ""
+        if "policy_question" not in intents:
+            intents.append("policy_question")
+    hints = {cat for word, cat in _CATEGORY_WORDS.items() if re.search(rf"\b{word}\b", hint_text)}
     return {
         "intents": intents,
         "clauses": len(parts),
-        "policy_question": " ".join(policy_parts)[:500] or None,
-        "policy_mentions_mine": bool(policy_parts) and bool(re.search(r"\bmy (polic(y|ies)|plans?)\b", _norm(message))),
+        "policy_question": question,
+        "personal_policy": personal,
+        "category_hint": hints.pop() if len(hints) == 1 else None,
         "claim_numbers": claim_numbers,
         "policy_numbers": policy_numbers,
         "selection": selection,
@@ -172,6 +208,19 @@ def _answer_to_clarification(message: str, pending: dict) -> dict | None:
         if re.fullmatch(r"\d", norm) and 0 < int(norm) <= len(options):
             return {"intent": "claim_status", "claim_number": options[int(norm) - 1]}
         return None
+    if pending.get("kind") == "pick_policy":
+        options = pending.get("options") or []
+        match = POLICY_NUMBER.search(message or "")
+        if match and match.group(0).upper() in options:
+            return {"intent": "policy_question", "policy_number": match.group(0).upper()}
+        for word, index in _ORDINALS.items():
+            if re.search(rf"\b{re.escape(word)}\b", norm) and options and index < len(options):
+                return {"intent": "policy_question", "policy_number": options[index]}
+        if re.fullmatch(r"\d", norm) and 0 < int(norm) <= len(options):
+            return {"intent": "policy_question", "policy_number": options[int(norm) - 1]}
+        labels = pending.get("labels") or []
+        named = [options[i] for i, label in enumerate(labels) if norm and len(norm) >= 3 and norm in label.lower()]
+        return {"intent": "policy_question", "policy_number": named[0]} if len(named) == 1 else None
     if pending.get("kind") == "pick_topic":
         for word, intent in _CLARIFY_WORDS.items():
             if word in norm:
@@ -207,14 +256,6 @@ def chosen_claim(state: dict) -> dict | None:
     return claims[0] if len(claims) == 1 and not wanted else None
 
 
-def _single_active_policy(state: dict) -> dict | None:
-    policies = _evidence(state, "my_policies")
-    if not isinstance(policies, list):
-        return None
-    active = [p for p in policies if p.get("status") == "ACTIVE"]
-    return active[0] if len(active) == 1 else None
-
-
 def chosen_policy(state: dict) -> dict | None:
     policies = _evidence(state, "my_policies")
     if not isinstance(policies, list) or not policies:
@@ -226,6 +267,37 @@ def chosen_policy(state: dict) -> dict | None:
     return policies[0] if len(policies) == 1 else None
 
 
+def policy_choice(state: dict) -> dict | None:
+    """Which of the customer's policies a question about THEIR cover is about (None = not a personal question).
+
+    state: wait (policies not loaded yet), unavailable (could not load them), none (no active policy),
+    one (answer from that plan's documents) or many (ask which one)."""
+    sup = _support(state)
+    if not sup.get("personal_policy"):
+        return None
+    policies = _evidence(state, "my_policies")
+    if not isinstance(policies, list):
+        return {"state": "unavailable" if _tried(state, "my_policies") else "wait"}
+    wanted = set(sup.get("policy_numbers") or [])
+    if (sup.get("selection") or {}).get("policy_number"):
+        wanted.add(sup["selection"]["policy_number"])
+    named = [p for p in policies if (p.get("policy_number") or "").upper() in wanted]
+    active = [p for p in policies if p.get("status") == "ACTIVE"]
+    if named:
+        candidates = named
+    elif not active:
+        return {"state": "none"}
+    else:
+        page_plan = ((state.get("conversation") or {}).get("scope") or {}).get("plan_id")
+        on_page = [p for p in active if page_plan and p.get("plan_id") == page_plan]
+        hint = sup.get("category_hint")
+        by_category = [p for p in active if hint and p.get("category") == hint]
+        candidates = on_page or by_category or active
+    if len(candidates) == 1:
+        return {"state": "one", "policy": candidates[0]}
+    return {"state": "many", "options": candidates[:6]}
+
+
 def _policy_answer_args(state: dict) -> dict | None:
     sup = _support(state)
     question = sup.get("policy_question")
@@ -233,12 +305,12 @@ def _policy_answer_args(state: dict) -> dict | None:
         return None
     scope = (state.get("conversation") or {}).get("scope") or {}
     plan_id, category = scope.get("plan_id"), scope.get("category")
-    if sup.get("policy_mentions_mine"):
-        if _evidence(state, "my_policies") is None and not _tried(state, "my_policies"):
-            return None  # wait for the customer's policies, then search their plan's documents
-        mine = _single_active_policy(state)
-        if mine:
-            plan_id, category = mine.get("plan_id") or plan_id, mine.get("category") or category
+    choice = policy_choice(state)
+    if choice and choice["state"] in ("wait", "many"):
+        return None  # wait for the customer's policies, or ask which policy first
+    if choice and choice["state"] == "one":
+        mine = choice["policy"]
+        plan_id, category = mine.get("plan_id") or plan_id, mine.get("category") or category
     args = {"question": question, "plan_id": plan_id, "category": category}
     rag_conversation = (state.get("conversation") or {}).get("rag_conversation_id")
     if rag_conversation:
@@ -263,7 +335,7 @@ def steps(state: dict) -> list[tuple[str, object, str]]:
 
         out.append(("my_claim", claim_args, "Open the claim the customer asked about (timeline)"))
         out.append(("my_claim_documents", claim_args, "See which documents the claim has"))
-    if "policy_status" in intents or _support(state).get("policy_mentions_mine"):
+    if intents & {"policy_status", "policy_question"}:  # policy questions: to know which plans the customer holds
         out.append(("my_policies", lambda s: {}, "List the customer's own policies"))
     if "policy_status" in intents:
 
@@ -311,6 +383,13 @@ def resolve(state: dict) -> dict:
         options = [c.get("claim_number") for c in claims[:6] if c.get("claim_number")]
         return {"next": "clarify", "reason": "several claims; ask which one",
                 "clarification": {"kind": "pick_claim", "options": options}}  # fmt: skip
+    choice = policy_choice(state) if "policy_question" in intents else None
+    if choice and choice["state"] == "many":
+        options = choice["options"]
+        return {"next": "clarify", "reason": "several active policies could apply; ask which one",
+                "clarification": {"kind": "pick_policy", "options": [p.get("policy_number") for p in options],
+                                  "labels": [_policy_label(p) for p in options],
+                                  "question": sup.get("policy_question")}}  # fmt: skip
     if not intents:
         return {"next": "clarify", "reason": "no topic recognised; ask what it is about",
                 "clarification": {"kind": "pick_topic", "options": ["claim", "policy", "payment", "KYC"]}}  # fmt: skip
@@ -324,11 +403,58 @@ def answered(state: dict) -> bool:
     intents = set(_support(state).get("intents") or [])
     if intents & {"action_request", "claim_decision", "greeting"}:
         return True
-    for tool in ("my_claims", "my_policies", "my_payments", "my_kyc"):
-        if _evidence(state, tool) is not None:
+    asked = {"claim_status": "my_claims", "policy_status": "my_policies", "payment_status": "my_payments",
+             "kyc_status": "my_kyc"}  # fmt: skip
+    for intent, tool in asked.items():  # a lookup made only to scope a policy question is not an answer
+        if intent in intents and _evidence(state, tool) is not None:
             return True
+    return bool((policy_grounding(state) or {}).get("ok"))
+
+
+def _policy_label(policy: dict) -> str:
+    return f"{policy.get('policy_number')} · {policy.get('plan_name') or policy.get('category') or 'policy'}"
+
+
+def policy_grounding(state: dict) -> dict | None:
+    """Is the cited answer about the right plan? Never present another plan's wording as the customer's cover.
+
+    Personal question with one policy: every citation must be that plan's document or a general (plan-less) one,
+    otherwise the answer is dropped. General question: a note names the plans the sources describe when the
+    customer does not hold them. Returns None when there is no usable answer."""
     answer = _evidence(state, "policy_answer")
-    return isinstance(answer, dict) and not answer.get("refused") and bool(answer.get("answer"))
+    if not (isinstance(answer, dict) and not answer.get("refused") and answer.get("answer")):
+        return None
+    citations = answer.get("citations") or []
+    if not citations:
+        return {"ok": False}  # an answer without sources is not shown
+    cited = {c.get("plan_id") for c in citations}
+    choice = policy_choice(state)
+    if choice and choice["state"] == "one":
+        policy = choice["policy"]
+        mine = policy.get("plan_id")
+        if cited - {mine, None}:
+            return {"ok": False, "reason": "other_plan"}
+        prefix = f"For your policy {_policy_label(policy)}:"
+        note = None
+        if mine not in cited:
+            note = GENERAL_ONLY_NOTE
+        elif None in cited:
+            note = GENERAL_PART_NOTE
+        return {"ok": True, "prefix": prefix, "note": note}
+    if choice and choice["state"] == "none":
+        return {"ok": True, "prefix": NO_ACTIVE_POLICY_PREFIX, "note": None}
+    if choice and choice["state"] == "unavailable":
+        return {"ok": True, "prefix": POLICIES_UNAVAILABLE_PREFIX, "note": None}
+    policies = _evidence(state, "my_policies")
+    own = {p.get("plan_id") for p in policies if p.get("status") == "ACTIVE"} if isinstance(policies, list) else set()
+    others = cited - own - {None}
+    if not others:
+        return {"ok": True, "prefix": None, "note": None}
+    titles = list(dict.fromkeys(c.get("title") for c in citations if c.get("plan_id") in others and c.get("title")))
+    holds = "a plan you hold" if isinstance(policies, list) else "necessarily your plan"
+    return {"ok": True, "prefix": None,
+            "note": f"These sources describe {', '.join(titles[:3])}, which is not {holds}; your own cover may "
+                    "differ. Ask about \"my policy\" to check your plan's wording."}  # fmt: skip
 
 
 # ---------------------------------------------------------------- compose: customer-safe templates
@@ -380,6 +506,24 @@ BUDGET_TEXT = "The assistant has reached today's usage limit for policy question
 NOT_IN_DOCUMENTS = (
     "I couldn't find that in the CoverWise policy documents, so I won't guess. Please check the full policy wording, "
     "or choose 'Talk to a person'."
+)
+NOT_IN_YOUR_PLAN = (
+    "I couldn't find that in your plan's policy documents, so I won't guess or quote another plan's terms. Please "
+    "check your policy wording, or choose 'Talk to a person'."
+)
+GENERAL_ONLY_NOTE = (
+    "This comes from general CoverWise documents, not your plan's own wording; your policy wording always applies."
+)
+GENERAL_PART_NOTE = (
+    "Part of this comes from general CoverWise documents rather than your plan's own wording; your policy wording "
+    "always applies."
+)
+NO_ACTIVE_POLICY_PREFIX = (
+    "You don't have an active policy with us, so this is general information from the CoverWise documents, not "
+    "cover you hold:"
+)
+POLICIES_UNAVAILABLE_PREFIX = (
+    "I couldn't load your policies just now, so this is general information and may not match your policy:"
 )
 HELP_TEXT = (
     "I can help with your claims, policies, payments and KYC, and answer questions about what a plan covers. "
@@ -542,15 +686,19 @@ def compose(state: dict) -> dict:
         lines.append(DECISION_TEXT)
     if "action_request" in intents:
         lines.append(ACTION_TEXT)
+    pending = (sup.get("resolution") or {}).get("clarification") or {}
     if decision == "clarify":
-        pending = (sup.get("resolution") or {}).get("clarification") or {}
+        options = pending.get("options") or []
         if pending.get("kind") == "pick_claim":
             question = "You have more than one claim. Which one do you mean?"
+        elif pending.get("kind") == "pick_policy":
+            question = "You have more than one active policy. Which one is your question about?"
+            options = pending.get("labels") or options
         else:
             question = "Is your question about a claim, a policy, a payment or your KYC?"
-        clarification = {"question": question, "options": pending.get("options") or []}
+        clarification = {"question": question, "options": options}
         lines.append(question)
-    if decision != "clarify":
+    if not (decision == "clarify" and pending.get("kind") == "pick_claim"):
         _claim_lines(state, lines, cards, next_steps)
     _policy_lines(state, lines, cards, next_steps)
     _payment_lines(state, lines, cards, next_steps)
@@ -560,9 +708,12 @@ def compose(state: dict) -> dict:
     if "policy_question" in intents:
         failed = next((r for r in state.get("tool_results") or [] if r.get("tool") == "policy_answer"
                        and not r.get("ok")), None)  # fmt: skip
-        if isinstance(answer, dict) and not answer.get("refused") and answer.get("answer"):
-            lines.append(answer["answer"])
+        grounding = policy_grounding(state)
+        if grounding and grounding["ok"]:
+            lines += [grounding.get("prefix"), answer["answer"], grounding.get("note")]
             citations = answer.get("citations") or []
+        elif grounding and grounding.get("reason") == "other_plan":
+            lines.append(NOT_IN_YOUR_PLAN)
         elif failed and failed.get("error") == "UPSTREAM_429":
             lines.append(BUDGET_TEXT)
         elif isinstance(answer, dict) or failed:

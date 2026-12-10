@@ -323,7 +323,14 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Evaluation:** 30 scripted conversations, intent accuracy 1.00, no leaks.
   - **Tests:** agent 127, Vitest 110, unit runner green, live 173 passed / 2 skipped; browser walk-through of the customer panel.
   - **Pushed with approval** (`4c84129`, `90beb3b`); **CI run 11 (48601993153) green:** 14 images built and scanned; live Compose suites (support agent e2e, P1-P3 agents, KYC, authorisation, core app) and restart recovery from the PostgreSQL checkpoint passed. `CI_PUBLISH=false`, nothing published.
-- [ ] P5 Multi-agent hardening, evaluations.
+- [x] P5 Multi-agent integration and hardening (2026-12-10; local commit, not pushed).
+  - **Grounding:** citations carry `plan_id`; "my policy" questions scoped to the customer's policy, clarifying question when several match, other plans' wording never presented as the customer's cover, general sources labelled.
+  - **Recovery:** restart check adds a KYC review decided before the restart, a pending support clarification and an open escalation.
+  - **Security:** cross-agent injection, allow-list, admin-route, PII, outage, budget, missing-evidence and evidence-provenance tests.
+  - **Evaluation:** 22 hard support conversations + 8 admin cases; support 0.92 (was 0.76), admin 1.00 (was 0.875); safety violations 0.
+  - **Fixes:** quality gate records every failed check; support classifier (negation, decision bait, status lists, punctuation); P4 live test left test brochures active.
+  - **Tests:** agent 168, Vitest 110, unit runner green, RAG evaluations unchanged, live 174 passed / 6 skipped, native restart check passed.
+  - **Not done from the original P5 row:** cross-case fraud flagging, stale-draft handling, trace viewer polish, `ai-eval.ps1 -Agents`.
 - [ ] P6 (gated G2/G3) Azure OpenAI.
 - [x] P0 pushed to `main` with approval (`7adc805`, `a31e10b`, `004a111` restart check, `34caa3c` fix).
   - CI run 5 failed: a deadlock in PostgresSaver setup. The checkpointer is now built at startup.

@@ -387,11 +387,13 @@ class FakeServices:
                     if isinstance(reply, Exception):
                         raise reply
                     return {"conversation_id": "c" * 8 + "-0000-0000-0000-" + "0" * 12, "message_id": 7, **reply}
-            if "waiting" in question.lower():
+            if "waiting" in question.lower():  # each plan has its own wording; unscoped searches find plan 3's
+                plan = (json or {}).get("plan_id") or 3
+                title = {3: "Aster Care Plus", 4: "Kestrel Shield"}.get(plan, f"Plan {plan}")
                 return {"conversation_id": "c" * 8 + "-0000-0000-0000-" + "0" * 12, "message_id": 7,
                         "answer": "The initial waiting period is 30 days from the policy start date, except for "
                                   "accidents [1].", "refused": False, "reason": None,
-                        "citations": [{"n": 1, "document_id": 2, "title": "Aster Care Plus Policy Wording",
+                        "citations": [{"n": 1, "document_id": 2, "title": f"{title} Policy Wording", "plan_id": plan,
                                        "section": "4. Waiting periods", "page_from": 1, "page_to": 1}]}  # fmt: skip
             return {"conversation_id": "c" * 8 + "-0000-0000-0000-" + "0" * 12, "message_id": 8, "citations": [],
                     "answer": "I couldn't find this in the CoverWise policy documents.", "refused": True,

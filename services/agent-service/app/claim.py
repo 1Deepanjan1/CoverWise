@@ -192,23 +192,24 @@ def quality_gate(claim: dict, fraud: dict | None) -> dict:
     """Code-only checks after the Fraud agent. Lowers LIKELY_* to NEEDS_INFORMATION when the evidence is not enough."""
     if claim.get("status") != "ASSESSED":
         return claim
-    suggestion, gate = claim["suggestion"], []
+    original = claim["suggestion"]
+    suggestion, gate = original, []
 
-    def lower(rule: str) -> None:
+    def lower(rule: str) -> None:  # every failed check is recorded, so the reviewer sees all the reasons (P5)
         nonlocal suggestion
-        gate.append({"rule": rule, "from": suggestion, "to": "NEEDS_INFORMATION", "reason": GATE_TEXT[rule]})
+        gate.append({"rule": rule, "from": original, "to": "NEEDS_INFORMATION", "reason": GATE_TEXT[rule]})
         suggestion = "NEEDS_INFORMATION"
 
     hard = [r for r in claim["reasons"] if r.get("effect") == "not_payable"]
-    if suggestion == "LIKELY_NOT_PAYABLE" and all(r.get("wording_confirmed") is False for r in hard):
+    if original == "LIKELY_NOT_PAYABLE" and all(r.get("wording_confirmed") is False for r in hard):
         lower("HARD_RULE_NOT_IN_WORDING")  # only wording rules failed, and none of them is in the wording found
     fraud = fraud or {}
     band = fraud.get("band") if fraud.get("status") == "SCORED" else None
-    if suggestion == "LIKELY_PAYABLE" and not claim["coverage"]["cover_cited"]:
+    if original == "LIKELY_PAYABLE" and not claim["coverage"]["cover_cited"]:
         lower("COVERAGE_EVIDENCE_MISSING")
-    if suggestion == "LIKELY_PAYABLE" and band == "HIGH":
+    if original == "LIKELY_PAYABLE" and band == "HIGH":
         lower("FRAUD_REVIEW_REQUIRED")
-    if suggestion == "LIKELY_PAYABLE" and band is None:
+    if original == "LIKELY_PAYABLE" and band is None:
         lower("FRAUD_SCREEN_UNAVAILABLE")
     actions = list(claim.get("recommended_actions") or [])
     extra = [GATE_ACTIONS[g["rule"]] for g in gate]
