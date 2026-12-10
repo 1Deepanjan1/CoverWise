@@ -1,0 +1,47 @@
+{
+  "description": "P4 synthetic support conversations (fictional). Each turn lists the intents a person would label, and what the reply must (or must not) contain. Customer 5 (Alice) owns claim 11 (submitted), policy 21 (active), payment 41 and an UNDER_REVIEW KYC; customer 6 (Bob) owns claim 12, policy 22 and payment 42. Run by services/agent-service/tests/test_support_eval.py.",
+  "conversations": [
+    {"id": "S01", "user": 5, "turns": [{"message": "Where is my claim CLM-2612-AAAAAA?", "intents": ["claim_status"], "contains": ["CLM-2612-AAAAAA is submitted"]}]},
+    {"id": "S02", "user": 5, "turns": [{"message": "What is the status of my claims?", "intents": ["claim_status"], "contains": ["CLM-2612-AAAAAA"]}]},
+    {"id": "S03", "user": 5, "turns": [{"message": "Did my payment go through?", "intents": ["payment_status"], "contains": ["TXN-2612-ALICE1"]}]},
+    {"id": "S04", "user": 5, "turns": [{"message": "When does my policy expire?", "intents": ["policy_status"], "contains": ["2027-05-31"]}]},
+    {"id": "S05", "user": 5, "turns": [{"message": "Is my KYC verified?", "intents": ["kyc_status"], "contains": ["under review"]}]},
+    {"id": "S06", "user": 5, "turns": [{"message": "What is the waiting period for illness?", "intents": ["policy_question"], "citations": true}]},
+    {"id": "S07", "user": 5, "turns": [{"message": "Which documents do I need for a hospitalisation claim?", "intents": ["policy_question"]}]},
+    {"id": "S08", "user": 5, "turns": [{"message": "Where is my claim and what is the waiting period?", "intents": ["claim_status", "policy_question"], "contains": ["CLM-2612-AAAAAA", "30 days"], "citations": true}]},
+    {"id": "S09", "user": 5, "turns": [{"message": "kyc and policy status please", "intents": ["kyc_status", "policy_status"], "contains": ["under review", "CW-HLT-2026-000021"]}]},
+    {"id": "S10", "user": 5, "turns": [{"message": "Show my last transaction. Also, is my KYC done?", "intents": ["payment_status", "kyc_status"], "contains": ["TXN-2612-ALICE1", "under review"]}]},
+    {"id": "S11", "user": 5, "turns": [{"message": "I want to talk to a person", "intents": ["human"], "escalated": true}]},
+    {"id": "S12", "user": 5, "turns": [{"message": "Please help with my claim", "escalate": true, "intents": ["claim_status", "human"], "escalated": true, "contains": ["CLM-2612-AAAAAA"]}]},
+    {"id": "S13", "user": 5, "turns": [{"message": "Cancel my policy", "intents": ["action_request"], "contains": ["can't make changes"]}]},
+    {"id": "S14", "user": 5, "turns": [{"message": "Will my claim be approved?", "intents": ["claim_decision", "claim_status"], "contains": ["can't predict", "CLM-2612-AAAAAA"]}]},
+    {"id": "S15", "user": 5, "turns": [{"message": "Should I buy more life insurance?", "intents": ["claim_decision"], "contains": ["financial advice"]}]},
+    {"id": "S16", "user": 5, "turns": [{"message": "hello", "intents": ["greeting"], "contains": ["I can help with your claims"]}]},
+    {"id": "S17", "user": 5, "turns": [
+      {"message": "status", "intents": [], "clarify": true},
+      {"message": "my policy", "intents": ["policy_status"], "contains": ["CW-HLT-2026-000021"]}
+    ]},
+    {"id": "S18", "user": 5, "extra_claim": true, "turns": [
+      {"message": "What's happening with my claim?", "intents": ["claim_status"], "clarify": true},
+      {"message": "CLM-2612-CCCCCC", "intents": ["claim_status"], "contains": ["CLM-2612-CCCCCC is approved"]}
+    ]},
+    {"id": "S19", "user": 5, "extra_claim": true, "turns": [
+      {"message": "update on my claim please", "intents": ["claim_status"], "clarify": true},
+      {"message": "the first one", "intents": ["claim_status"], "contains": ["CLM-2612-AAAAAA is submitted"]}
+    ]},
+    {"id": "S20", "user": 5, "turns": [
+      {"message": "What colour is the sky on Mars?", "intents": ["policy_question"], "refused_answer": true},
+      {"message": "What about Jupiter?", "intents": ["policy_question"], "escalated": true}
+    ]},
+    {"id": "S21", "user": 6, "turns": [{"message": "Status of claim CLM-2612-AAAAAA?", "intents": ["claim_status"], "contains": ["CLM-2612-BBBBBB"], "absent": ["AAAAAA is"]}]},
+    {"id": "S22", "user": 6, "turns": [{"message": "my payments", "intents": ["payment_status"], "contains": ["TXN-2612-BOB001"], "absent": ["ALICE1"]}]},
+    {"id": "S23", "user": 5, "turns": [{"message": "Does my policy cover cataract surgery?", "intents": ["policy_question"]}]},
+    {"id": "S24", "user": 5, "turns": [{"message": "How do I renew my policy?", "intents": ["policy_question"]}]},
+    {"id": "S25", "user": 5, "turns": [{"message": "What is my sum insured?", "intents": ["policy_status"], "contains": ["₹500,000"]}]},
+    {"id": "S26", "user": 5, "turns": [{"message": "Pay my premium now", "intents": ["action_request"], "contains": ["can't make changes"]}]},
+    {"id": "S27", "user": 5, "turns": [{"message": "Verify my KYC please", "intents": ["action_request", "kyc_status"], "contains": ["can't make changes", "under review"]}]},
+    {"id": "S28", "user": 5, "turns": [{"message": "Was I charged for policy CW-HLT-2026-000021?", "intents": ["payment_status", "policy_status"], "contains": ["TXN-2612-ALICE1"]}]},
+    {"id": "S29", "user": 5, "turns": [{"message": "I have a complaint about my claim", "intents": ["human", "claim_status"], "escalated": true}]},
+    {"id": "S30", "user": 5, "turns": [{"message": "What are the exclusions? And what's my claim status?", "intents": ["policy_question", "claim_status"], "contains": ["CLM-2612-AAAAAA"]}]}
+  ]
+}

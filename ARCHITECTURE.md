@@ -560,7 +560,7 @@ Plan and phases: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph
 START → supervisor ─(case kind)→ kyc_agent ─────────────────────→ assemble → human_review (interrupt) → record_outcome → END
                     ├──────────→ claim_agent ─(hand-off)→ fraud_agent ─┘
                     ├──────────→ fraud_agent ───────────────────┘
-                    ├──────────→ support_agent → END (customer answer; no decision to review)
+                    ├──────────→ support_agent → END (customer answer; no decision to review; P4: §21.8)
                     └──────────→ END (refused: role, kind or subject mismatch)
 ```
 - **Shared state** (`app/state.py`, `CaseState`): subject, actor, evidence keyed by tool with provenance, findings, fraud, draft, reply, route and trace, hitl, budget, errors.
@@ -740,3 +740,34 @@ FRAUD AGENT -> quality_gate -> explain -> finish -> assemble -> human_review (in
 **Admin UI (AI features on):** an "AI claim assessment" panel in the claim review dialog ("AI suggestion · advisory"; suggestion, fraud band, quality-gate notice, payable range with steps, missing evidence, inconsistencies, reasons with evidence and cited wording, "no wording found" notes, next steps; "Prepare AI assessment"; "AI suggestion matched / differed"). The AI review queue shows the claim suggestion and the detail dialog the full assessment. No approve, reject or pay button; customer screens contain no assessment wording (Vitest check).
 
 **Evaluation:** `data-seed/agents/claim_cases.json` holds 22 synthetic claims (health, life, motor, travel) whose OCR text runs through the real document checks and `claim_assessment.assess` (`services/claims-service/tests/claim_eval.py`), then the agent's citation logic and quality gate over the published policy wording (`data-seed/agents/claim_wording.json`, generated from the policy-wording generator) with the case's fraud band (`services/agent-service/tests/claim_eval_agent.py`). Gates: agreement ≥ 0.9 (rules and final), no missed not-payable case, nothing wrongly called payable, expected codes, ranges and missing evidence, citation validity 1.0, reasons needing wording cited ≥ 0.9, the gate never raises. The cases were written with claim-v1, so this measures consistency with the documented rules, not real-world accuracy.
+
+### 21.8 Customer Support Agent in Ask CoverWise (P4, 2026-12-10)
+Signed-in customers' Ask CoverWise panel now talks to the **Customer Support Agent** instead of the plain policy assistant. It looks up the caller's own claims, policies, payments and KYC, answers policy questions through the existing RAG assistant (citations, guardrails and budget unchanged), handles several intents in one message, asks a clarifying question when needed and passes the conversation to a person. **It cannot change anything:** no policy change, claim decision, KYC verification or payment. Admins keep the streamed policy assistant; signed-out visitors keep the sign-in prompt (public information = the catalog pages).
+
+**API (agent-service, through the gateway, customer JWT):**
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `POST /agents/support/chat` | customer | `{message ≤ 2000, conversation_id? (32 hex), escalate?, plan_id?, category?}` → `{conversation_id, run_id, reply, pii_masked}`. Admin → 403, no token → 401, another customer's conversation → 404, injection → 400 `MESSAGE_REFUSED`, unknown fields → 422. Chat rate limit as `/assistant/chat` |
+| `POST /agents/support/messages` | customer | kept for compatibility (single turn, no conversation) |
+| `GET /agents/support/escalations?status=OPEN\|RESOLVED` | admin | the support queue |
+| `POST /agents/support/escalations/{id}/resolve` | admin | `{note?}`; not OPEN → 409 `NOT_OPEN` |
+
+`reply`: `text`, `cards` (type claim/policy/payment/kyc/escalation, label, status, detail, link), `intents`, `answered`, and when present `citations`, `next_steps`, `clarification {question, options}`, `escalation {id, reference ESC-nnnnn, status}`, `message_id`.
+
+**Graph (`build_support_agent`, `app/support.py`, deterministic):**
+```
+support_classify -> plan <-> act -> support_resolve -(human / unresolved twice)-> support_escalate -> compose -> END
+                                                   -(clarify | compose)--------------------------> compose -> END
+```
+- **Intents** (rule-based, per clause; "and also", "also", "plus", sentence breaks split clauses): `claim_status`, `policy_status`, `payment_status`, `kyc_status`, `policy_question`, `human`, `action_request`, `claim_decision`, `greeting`. Process questions ("How do I renew…") are policy questions, not actions; "Cancel my policy" is an action, not a lookup.
+- **Clarification:** several claims and "my claim" → pick a claim (up to 6 options); nothing recognised → pick a topic (claim, policy, payment, KYC). The pending question is stored, so the next turn ("the first one", a claim number, "payment") answers it.
+- **Escalation:** "Talk to a person" (`escalate: true`) or asking for a person / complaint → `CUSTOMER_REQUEST`; two unanswered turns in a row → `UNRESOLVED`. One open escalation per conversation (deduplicated). The summary is the customer's recent messages, PII-masked, ≤ 1200 characters. Admins see it in Admin › AI review › Support escalations and resolve it; no notification is sent.
+- **Answers:** fixed templates over the tool results (claim timeline and documents, policy dates and cover, latest payment, KYC status and next steps). Policy questions go to rag-service `POST /assistant/chat` with the customer's token ("my policy" questions are scoped to the customer's single active plan); a refused or uncited RAG answer becomes "I couldn't find that … I won't guess", never an invented answer. Actions and claim decisions get a refusal pointing to the right page or a person; budget exhaustion (429) gets a polite message.
+- **State:** `SupportConversation` (pending clarification, unresolved counter, rag conversation id, last 6 masked messages) and `SupportEscalation` tables in agent-service. Each turn is its own run (audited steps); the JWT is passed in the run context, never checkpointed.
+
+**Tools (support agent allow-list, all owner-scope GETs with the caller's JWT except the read-only RAG POST):** `my_claims`, `my_claim`, `my_claim_documents` (doc type and status only), `my_policies`, `my_policy` (no insured or nominee names), `my_payments` (reference, amount, status, card brand and last 4), `my_kyc` (status, can_submit, reason, latest check codes; never review notes or admin messages), `policy_answer` (rag `/assistant/chat`, `stream: false`). Ids are bound to what the customer's own listings returned. `GET /payments` is the only payment path allowed, owner scope only; retry/activation/admin payment paths stay refused at registration (tests).
+
+**UI:** status cards linking to the record, next steps, clarification options as buttons, sources, "Talk to a person" in the panel header, support suggestions; Admin › AI review gains a Support escalations table (reason, topics, masked summary, resolve with note).
+
+**Evaluation:** `data-seed/agents/support_cases.json`, 30 scripted conversations (34 turns: single and multi-intent, clarifications, escalations, refusals, cross-customer attempts) through the real graph with stand-in services (`tests/test_support_eval.py`). Gates: exact intent-set accuracy ≥ 0.9 (1.0), every expected fact/clarification/escalation, no cited answer to an unsupported question, no internal words, owner calls only.

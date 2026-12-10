@@ -8,6 +8,12 @@ const SUGGESTIONS = [
   'What is not covered under this plan?',
   'Which documents do I need for a hospitalisation claim?',
 ];
+const SUPPORT_SUGGESTIONS = [
+  'Where is my claim?',
+  'Did my last payment go through?',
+  'What is my KYC status?',
+  'What is the waiting period for pre-existing diseases?',
+];
 
 export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, onClose }) {
   const [text, setText] = useState('');
@@ -46,6 +52,9 @@ export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, 
           <p className="small muted">{scopeLabel}</p>
         </div>
         <div className="assistant-head-actions">
+          {signedIn && chat.support && (
+            <Button variant="ghost" size="sm" onClick={chat.escalate} disabled={chat.busy}>Talk to a person</Button>
+          )}
           {chat.messages.length > 0 && (
             <Button variant="ghost" size="sm" onClick={chat.reset}>New chat</Button>
           )}
@@ -63,16 +72,20 @@ export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, 
           <ol className="assistant-list" ref={listRef} aria-live="polite">
             {chat.messages.length === 0 && (
               <li className="assistant-empty">
-                <p>Ask about coverage, waiting periods, exclusions or how to claim. I answer only from CoverWise policy documents and show the source.</p>
+                {chat.support ? (
+                  <p>Ask about your claims, policies, payments or KYC, or about what a plan covers. Policy answers come from the CoverWise documents, with the source. I can look things up but I can’t change anything.</p>
+                ) : (
+                  <p>Ask about coverage, waiting periods, exclusions or how to claim. I answer only from CoverWise policy documents and show the source.</p>
+                )}
                 <div className="assistant-suggestions">
-                  {SUGGESTIONS.map((s) => (
+                  {(chat.support ? SUPPORT_SUGGESTIONS : SUGGESTIONS).map((s) => (
                     <button key={s} type="button" className="chip" onClick={() => chat.send(s)}>{s}</button>
                   ))}
                 </div>
               </li>
             )}
             {chat.messages.map((m) => (
-              <AssistantMessage key={m.id} message={m} onOpenSource={openSource} onRate={chat.rate} />
+              <AssistantMessage key={m.id} message={m} onOpenSource={openSource} onRate={chat.rate} onPick={chat.send} busy={chat.busy} />
             ))}
           </ol>
           {sourceError && <p className="assistant-note is-error" role="alert">{sourceError}</p>}
@@ -84,7 +97,7 @@ export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, 
               rows={2}
               maxLength={2000}
               value={text}
-              placeholder="Ask about this plan…"
+              placeholder={chat.support ? 'Ask about your claims, policies or cover…' : 'Ask about this plan…'}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) submit(e);
@@ -92,7 +105,7 @@ export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, 
             />
             <Button type="submit" loading={chat.busy} disabled={!text.trim()}>Send</Button>
           </form>
-          <p className="assistant-disclaimer">AI answers can be incomplete. The policy wording always applies, and claims are decided by CoverWise staff.</p>
+          <p className="assistant-disclaimer">AI answers can be incomplete. The policy wording always applies, and claims are decided by CoverWise staff.{chat.support && ' Choose “Talk to a person” any time.'}</p>
         </>
       )}
     </section>

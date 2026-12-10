@@ -144,6 +144,30 @@ class FakeServices:
         self.claim_assessments: dict[int, dict | Exception] = {}  # per-test overrides of the claim assessment
         self.wording_sections = dict(WORDING_SECTIONS)  # topic word in the query -> section heading returned
         self.searches: list[dict] = []
+        self.payments = [
+            {"id": 41, "user_id": 5, "transaction_ref": "TXN-2612-ALICE1", "policy_id": 21,
+             "policy_number": "CW-HLT-2026-000021", "amount": 11800.0, "currency": "INR", "status": "SUCCESS",
+             "activation_status": "ACTIVATED", "card_brand": "VISA", "card_last4": "1111", "failure_reason": None,
+             "created_at": "2026-06-01T09:00:00"},
+            {"id": 42, "user_id": 6, "transaction_ref": "TXN-2612-BOB001", "policy_id": 22,
+             "policy_number": "CW-HLT-2026-000022", "amount": 9000.0, "currency": "INR", "status": "SUCCESS",
+             "activation_status": "ACTIVATED", "card_brand": "VISA", "card_last4": "4242", "failure_reason": None,
+             "created_at": "2026-01-01T09:00:00"},
+        ]  # fmt: skip
+        self.my_kyc = {5: {"status": "UNDER_REVIEW", "can_submit": False, "reason": None, "submissions": []}}
+        self.claim_docs = {
+            11: [
+                {
+                    "id": 1,
+                    "doc_type": "invoice",
+                    "verification_status": "VERIFIED",
+                    "findings": [{"code": "X", "admin_message": "internal"}],
+                    "review_note": "internal",
+                }
+            ]
+        }
+        self.answers: dict[str, dict] = {}  # question substring -> assistant reply override
+        self.assistant_calls: list[dict] = []
         self.kyc = {
             31: {
                 "id": 31,
@@ -338,10 +362,40 @@ class FakeServices:
             if not c or c["user_id"] != user.id:
                 raise ApiError(404, "Claim not found")
             return {**c, "events": [{"status": "SUBMITTED", "note": "Submitted", "created_at": "2026-12-01T10:00:00"}]}
+        if parts[0] == "claims" and len(parts) == 3 and parts[2] == "documents":
+            c = self.claims.get(int(parts[1]))
+            if not c or c["user_id"] != user.id:
+                raise ApiError(404, "Claim not found")
+            return {"documents": self.claim_docs.get(c["id"], []), "summary": {"overall": "OK"}}
         if path == "/customers/me/kyc":
-            return {"status": "UNDER_REVIEW", "can_submit": False, "reason": None, "submissions": []}
+            return self.my_kyc.get(user.id, {"status": "NOT_SUBMITTED", "can_submit": True, "reason": None,
+                                             "submissions": []})  # fmt: skip
         if path == "/policies":
             return [p for p in self.policies.values() if p["user_id"] == user.id]
+        if parts[0] == "policies" and len(parts) == 2:
+            p = self.policies.get(int(parts[1]))
+            if not p or p["user_id"] != user.id:
+                raise ApiError(404, "Policy not found")
+            return {**p, "premium_amount": 11800.0, "term_years": 1, "provider_name": "Aster"}
+        if path == "/payments" and method == "GET":
+            return [p for p in self.payments if p["user_id"] == user.id]
+        if path == "/assistant/chat" and method == "POST":
+            self.assistant_calls.append(json)
+            question = (json or {}).get("message", "")
+            for needle, reply in self.answers.items():
+                if needle in question.lower():
+                    if isinstance(reply, Exception):
+                        raise reply
+                    return {"conversation_id": "c" * 8 + "-0000-0000-0000-" + "0" * 12, "message_id": 7, **reply}
+            if "waiting" in question.lower():
+                return {"conversation_id": "c" * 8 + "-0000-0000-0000-" + "0" * 12, "message_id": 7,
+                        "answer": "The initial waiting period is 30 days from the policy start date, except for "
+                                  "accidents [1].", "refused": False, "reason": None,
+                        "citations": [{"n": 1, "document_id": 2, "title": "Aster Care Plus Policy Wording",
+                                       "section": "4. Waiting periods", "page_from": 1, "page_to": 1}]}  # fmt: skip
+            return {"conversation_id": "c" * 8 + "-0000-0000-0000-" + "0" * 12, "message_id": 8, "citations": [],
+                    "answer": "I couldn't find this in the CoverWise policy documents.", "refused": True,
+                    "reason": "no_relevant_documents"}  # fmt: skip
         raise AssertionError(f"unexpected owner call {method} {path}")
 
 
@@ -368,12 +422,12 @@ def restart_graph() -> None:
 def clean_tables():
     """Each test starts with no runs or review tasks (checkpoints are keyed by unique run ids, so they can stay)."""
     from app.database import database
-    from app.models import AgentRun, AgentStep, ReviewTask
+    from app.models import AgentRun, AgentStep, ReviewTask, SupportConversation, SupportEscalation
     from coverwise_common.db import Base
 
     database.create_all(Base)
     with database.SessionLocal() as db:
-        for model in (AgentStep, ReviewTask, AgentRun):
+        for model in (AgentStep, ReviewTask, AgentRun, SupportConversation, SupportEscalation):
             db.query(model).delete()
         db.commit()
     yield

@@ -145,6 +145,8 @@ class CaseState(TypedDict, total=False):
     claim: dict | None  # admin-only: Claim agent assessment (rules + cited wording + quality gate, P3)
     draft: dict | None  # advisory output for the human reviewer
     reply: dict | None  # customer_message: customer-safe answer
+    conversation: dict | None  # customer_message: conversation context (pending question, unresolved turns, scope)
+    support: dict | None  # customer_message: intents, references, resolution and escalation for this turn
     route: dict  # last routing decision {"from", "to", "reason"}
     trace: Annotated[list[dict], append_unique]  # routing and hand-off history (no payloads)
     hitl: dict  # human-in-the-loop status

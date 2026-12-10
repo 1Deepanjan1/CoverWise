@@ -3,6 +3,7 @@ import * as api from '../api/client.js';
 import { ClaimsTable, PaymentsTable, PlansTable, PoliciesTable } from '../components/admin/AdminTables.jsx';
 import AiReviewDetail from '../components/admin/AiReviewDetail.jsx';
 import AiReviewQueue, { AiReviewFilters } from '../components/admin/AiReviewQueue.jsx';
+import SupportEscalations from '../components/admin/SupportEscalations.jsx';
 import ClaimReview from '../components/admin/ClaimReview.jsx';
 import KnowledgeBase from '../components/admin/KnowledgeBase.jsx';
 import KycQueue from '../components/admin/KycQueue.jsx';
@@ -14,6 +15,7 @@ import { useAsync } from '../hooks/useAsync.js';
 import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
 import { useClaimAssessment, useFraudCheck, useKycNote } from '../hooks/useAgentCase.js';
 import { useAiReview } from '../hooks/useAiReview.js';
+import { useSupportEscalations } from '../hooks/useSupportEscalations.js';
 import { aiFeaturesEnabled } from '../utils/features.js';
 import { formatCurrency } from '../utils/format.js';
 import { KYC_FILTERS, KYC_SIMULATED_NOTICE } from '../utils/kyc.js';
@@ -57,6 +59,7 @@ export default function Admin() {
   const kyc = useAdminKyc(kycOpened);
   const [aiOpened, setAiOpened] = useState(false); // the AI review queue loads once its tab is opened
   const ai = useAiReview(aiOpened);
+  const support = useSupportEscalations(aiOpened);
   const kycNote = useKycNote(kyc.selectedId, { enabled: aiFeaturesEnabled() });
   const plans = useAsync(api.adminListPlans, []);
   const providers = useAsync(api.getProviders, []);
@@ -275,6 +278,21 @@ export default function Admin() {
             <AiReviewFilters filters={ai.filters} onFilter={ai.setFilter} />
             <AsyncView state={ai.list} loadingLabel="Loading review tasks…" empty={<EmptyState title="No review tasks here" message="Prepare an AI review from a KYC submission or a claim, or try another filter." />}>
               {(list) => <AiReviewQueue tasks={list} onOpen={ai.open} />}
+            </AsyncView>
+            <div className="row-between" style={{ margin: '32px 0 8px' }}>
+              <h3 style={{ margin: 0 }}>Support escalations</h3>
+              <div className="field" style={{ minWidth: 170, margin: 0 }}>
+                <label htmlFor="esc-status">Show</label>
+                <select id="esc-status" value={support.status} onChange={(e) => support.setStatus(e.target.value)}>
+                  <option value="OPEN">Open</option>
+                  <option value="RESOLVED">Resolved</option>
+                </select>
+              </div>
+            </div>
+            <p className="small muted">Customers who chose “Talk to a person” in Ask CoverWise, or whose question could not be answered twice. Contact them, then mark the request resolved.</p>
+            {support.error && <p className="assistant-note is-error" role="alert">{support.error}</p>}
+            <AsyncView state={support.list} loadingLabel="Loading support requests…" empty={<EmptyState title="No support requests" message="Requests from Ask CoverWise appear here." />}>
+              {(list) => <SupportEscalations escalations={list} onResolve={support.resolve} busyId={support.busyId} />}
             </AsyncView>
           </>
         )}

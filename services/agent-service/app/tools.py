@@ -8,9 +8,11 @@ Every tool is READ-ONLY and checked at four levels before it runs:
   4. case binding: id arguments must belong to the case (the subject, or ids found in evidence already gathered),
      so a planner (later an LLM) cannot wander to other customers' records.
 
-The registry refuses, at import time, any tool that is not a GET (the one exception is the read-only policy wording
-search) or whose path looks like a decision route (review, approve, verify, payments, ...). Agents therefore have
-no way to approve claims, verify identities or move money: those stay human actions on the existing endpoints.
+The registry refuses, at import time, any tool that is not a GET (the exceptions are the read-only policy wording
+search and, for the support agent, the existing policy assistant, which only answers from the documents) or whose
+path looks like a decision route (review, approve, verify, payments, ...). The one payment path an agent may read is
+the customer's own payment history (GET /payments with the customer's token). Agents therefore have no way to
+approve claims, verify identities or move money: those stay human actions on the existing endpoints.
 """
 
 import logging
@@ -32,7 +34,11 @@ from .state import EvidenceItem, ToolCall, ToolResult
 
 logger = logging.getLogger("agent.tools")
 
-READ_ONLY_POSTS = {("rag", "/internal/search")}
+# POSTs that only read: the policy wording search (admin agents) and the policy assistant's answer endpoint (support
+# agent, customer's token; it answers from the documents with citations and stores only the customer's own chat).
+READ_ONLY_POSTS = {("rag", "/internal/search"), ("rag", "/assistant/chat")}
+# Owner GETs exempt from the decision-segment check: the customer's own payment history is read-only status.
+READ_ONLY_OWNER_GETS = {("payment", "/payments")}
 # Path segments of decision or write routes in any CoverWise service. A tool path containing one is refused.
 DECISION_SEGMENTS = {
     "review",
@@ -82,6 +88,15 @@ class UserArgs(_Args):
 
 class SubmissionArgs(_Args):
     submission_id: int = Field(gt=0)
+
+
+class PolicyAnswerArgs(_Args):
+    """The policy part of a customer's message, answered by the existing assistant (RAG, citations, guardrails)."""
+
+    question: str = Field(min_length=3, max_length=500)
+    plan_id: int | None = Field(default=None, gt=0)
+    category: Literal["health", "life", "motor", "travel"] | None = None
+    conversation_id: str | None = Field(default=None, max_length=64)
 
 
 WORDING_TOPICS = ("cover", "exclusions", "waiting_periods", "limits", "claims")
@@ -141,7 +156,73 @@ def _wording(hits: Any) -> list[dict]:
 
 
 def _my_kyc(data: Any) -> dict:
-    return {k: (data or {}).get(k) for k in ("status", "can_submit", "reason")}
+    """Overall status plus what the customer's KYC page already shows them about the latest submission: document type,
+    automatic-check state and the customer-facing check messages (customer-service strips admin-only details)."""
+    data = data or {}
+    out = {k: data.get(k) for k in ("status", "can_submit", "reason")}
+    latest = (data.get("submissions") or [None])[0]
+    if isinstance(latest, dict):
+        out["latest"] = {
+            "doc_type": latest.get("doc_type"),
+            "verification_status": latest.get("verification_status"),
+            "submitted_at": latest.get("created_at"),
+            "checks": [
+                {"code": f.get("code"), "severity": f.get("severity"), "message": f.get("message")}
+                for f in (latest.get("findings") or [])[:5]
+                if isinstance(f, dict)
+            ],
+        }
+    return out
+
+
+PAYMENT_FIELDS = (
+    "id",
+    "transaction_ref",
+    "policy_id",
+    "policy_number",
+    "amount",
+    "currency",
+    "status",
+    "activation_status",
+    "card_brand",
+    "card_last4",
+    "created_at",
+)
+MY_POLICY_FIELDS = (
+    "id",
+    "policy_number",
+    "plan_id",
+    "plan_name",
+    "provider_name",
+    "category",
+    "status",
+    "sum_insured",
+    "premium_amount",
+    "term_years",
+    "start_date",
+    "end_date",
+)  # never the insured or nominee names
+
+
+def _claim_documents(data: Any) -> list[dict]:
+    docs = (data or {}).get("documents") if isinstance(data, dict) else data
+    return [
+        {"doc_type": d.get("doc_type"), "verification_status": d.get("verification_status")}
+        for d in (docs or [])
+        if isinstance(d, dict)
+    ]
+
+
+def _policy_answer(data: Any) -> dict:
+    data = data or {}
+    return {
+        "answer": data.get("answer"),
+        "citations": data.get("citations") or [],
+        "refused": bool(data.get("refused")),
+        "reason": data.get("reason"),
+        "conversation_id": data.get("conversation_id"),
+        "message_id": data.get("message_id"),
+    }
 
 
 def _my_claim(data: Any) -> dict:
@@ -191,7 +272,8 @@ class Tool:
 def _check_read_only(tool: Tool) -> None:
     if tool.method != "GET" and (tool.service, tool.path) not in READ_ONLY_POSTS:
         raise ValueError(f"tool {tool.name}: only GET routes (and the policy wording search) are allowed")
-    if _decision_route(tool.path):
+    exempt = tool.method == "GET" and tool.scope == "owner" and (tool.service, tool.path) in READ_ONLY_OWNER_GETS
+    if _decision_route(tool.path) and not exempt:
         raise ValueError(f"tool {tool.name}: decision routes are never available to agents ({tool.path})")
     if tool.scope == "admin" and not tool.path.startswith("/internal/"):
         raise ValueError(f"tool {tool.name}: admin tools use read-only internal endpoints")
@@ -376,7 +458,63 @@ REGISTRY = ToolRegistry(
             "owner",
             "policy",
             "/policies",
-            project=_pick(("id", "policy_number", "plan_name", "category", "status", "start_date", "end_date")),
+            project=_pick(
+                ("id", "policy_number", "plan_id", "plan_name", "category", "status", "start_date", "end_date")
+            ),  # fmt: skip
+        ),
+        Tool(
+            "my_policy",
+            "One of the signed-in customer's policies: plan, status, dates, sum insured and premium. No names.",
+            frozenset({SUPPORT}),
+            "owner",
+            "policy",
+            "/policies/{policy_id}",
+            PolicyArgs,
+            bound_args=("policy_id",),
+            project=_pick(MY_POLICY_FIELDS),
+        ),
+        Tool(
+            "my_payments",
+            "The signed-in customer's own payments: reference, amount, status, activation and masked card (last 4).",
+            frozenset({SUPPORT}),
+            "owner",
+            "payment",
+            "/payments",
+            project=_pick(PAYMENT_FIELDS),
+        ),
+        Tool(
+            "my_claim_documents",
+            "Document types and check states for one of the signed-in customer's claims (no files, no text).",
+            frozenset({SUPPORT}),
+            "owner",
+            "claims",
+            "/claims/{claim_id}/documents",
+            ClaimArgs,
+            bound_args=("claim_id",),
+            project=_claim_documents,
+        ),
+        Tool(
+            "policy_answer",
+            "Answer a policy question with the existing CoverWise assistant: retrieval over the policy documents, "
+            "citations, grounding, guardrails and the daily AI budget. Refuses when the documents do not answer.",
+            frozenset({SUPPORT}),
+            "owner",
+            "rag",
+            "/assistant/chat",
+            PolicyAnswerArgs,
+            method="POST",
+            project=_policy_answer,
+            body=lambda a: {
+                k: v
+                for k, v in {
+                    "message": a.question,
+                    "conversation_id": a.conversation_id,
+                    "plan_id": a.plan_id,
+                    "category": a.category,
+                    "stream": False,
+                }.items()
+                if v is not None
+            },
         ),
     ]
 )
@@ -410,6 +548,8 @@ def allowed_refs(state: dict) -> dict[str, set[int]]:
             refs["plan_id"].add(data.get("plan_id"))
         elif source == "my_claims" and isinstance(data, list):
             refs["claim_id"].update(c.get("id") for c in data if isinstance(c, dict))
+        elif source == "my_policies" and isinstance(data, list):
+            refs["policy_id"].update(p.get("id") for p in data if isinstance(p, dict))
     return {k: {v for v in vals if isinstance(v, int)} for k, vals in refs.items()}
 
 

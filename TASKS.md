@@ -315,7 +315,13 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Pushed with approval** (`92e7e2e`, `b484c5e`, `44b561e`); **CI run 9 (48579365267) failed:** unit tests and the 14 image builds and scans passed; one live test (`test_cross_customer_isolation`, `KeyError: 'id'`) failed, so the restart/checkpoint-recovery phase did not run. `CI_PUBLISH=false`, nothing published.
   - **Run 9 investigation** (local, HARNESS §16): no root cause found; a policy-number clash is possible (~1 in 30,000 per run) but not shown, so no retry was added. Diagnostics added: status and error envelope in the test's assertion messages, a `policy_create_conflict` log with evidence fields, and sanitized service-log annotations when the live suite fails. Policy-service 10 tests, 123 contracts, live 170 passed / 2 skipped.
   - **Pushed with approval** (`e1c2eb3`); **CI run 10 (48592590841) green:** 14 images built and scanned; live Compose suites (claim agent with Fraud and RAG citations, KYC, agents, isolation test, core app) and restart recovery from the PostgreSQL checkpoint passed. Run 9's failure did not repeat; cause still unknown, diagnostics in place. `CI_PUBLISH=false`, nothing published.
-- [ ] P4 Customer Support Agent (assistant integration, escalations).
+- [x] P4 Customer Support Agent (2026-12-10; local commit, not pushed).
+  - **Agent:** deterministic LangGraph support subgraph (classify → plan ⇄ act → resolve → escalate/compose); multi-intent per clause; clarifying questions remembered across turns; escalation on request or after two unanswered turns; template answers over the customer's own records; policy questions through the RAG assistant with citations, otherwise refused.
+  - **Tools:** `my_policy`, `my_payments`, `my_claim_documents`, `policy_answer` added (owner JWT, read-only, projected fields, no names or internal notes); `my_kyc` projection widened safely.
+  - **API:** `POST /agents/support/chat` (conversation), admin `GET /agents/support/escalations`, `POST …/{id}/resolve`; `SupportConversation` and `SupportEscalation` tables; gateway chat rate rule covers it.
+  - **UI:** Ask CoverWise uses the support agent for signed-in customers (status cards, next steps, clarification buttons, "Talk to a person"); admins keep the policy assistant; signed-out users keep the sign-in prompt; Admin › AI review › Support escalations.
+  - **Evaluation:** 30 scripted conversations, intent accuracy 1.00, no leaks.
+  - **Tests:** agent 127, Vitest 110, unit runner green, live 173 passed / 2 skipped; browser walk-through of the customer panel.
 - [ ] P5 Multi-agent hardening, evaluations.
 - [ ] P6 (gated G2/G3) Azure OpenAI.
 - [x] P0 pushed to `main` with approval (`7adc805`, `a31e10b`, `004a111` restart check, `34caa3c` fix).

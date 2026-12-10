@@ -1,5 +1,8 @@
-// One chat bubble. Assistant answers show source chips and thumbs feedback.
-export default function AssistantMessage({ message, onOpenSource, onRate }) {
+import { SupportCards, SupportFollowUp } from './SupportCards.jsx';
+
+// One chat bubble. Assistant answers show source chips and thumbs feedback; support replies also show status
+// cards, next steps and the options of a clarifying question.
+export default function AssistantMessage({ message, onOpenSource, onRate, onPick, busy }) {
   const { role, text, pending, citations = [], refused, error, piiMasked, messageId, rating } = message;
   const cls = ['assistant-msg', `assistant-msg-${role}`, refused && 'is-refused', error && 'is-error'].filter(Boolean).join(' ');
   return (
@@ -12,6 +15,8 @@ export default function AssistantMessage({ message, onOpenSource, onRate }) {
           For your privacy, personal details you typed were removed before processing. Please don't share ID, phone or card numbers here.
         </p>
       )}
+      <SupportCards cards={message.cards} />
+      <SupportFollowUp nextSteps={message.nextSteps} clarification={message.clarification} onPick={onPick} disabled={busy} />
       {citations.length > 0 && (
         <div className="assistant-sources" aria-label="Sources">
           {citations.map((c) => (

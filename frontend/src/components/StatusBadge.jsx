@@ -26,6 +26,9 @@ const TONES = {
   VERIFIED: 'success',
   // digital KYC
   NOT_SUBMITTED: 'neutral',
+  // support requests (Ask CoverWise escalations)
+  OPEN: 'warning',
+  RESOLVED: 'success',
 };
 
 const LABELS = {

@@ -210,6 +210,13 @@ export const resumeAgentRun = (runId, { agreed, note } = {}) =>
 export const listReviewTasks = ({ status, kind, band } = {}) =>
   request('/agents/review-tasks', { query: { status, kind, band } });
 
+// ---- Ask CoverWise support agent (customers: own records, cited policy answers, "Talk to a person") ----
+/** payload: { message, conversation_id?, escalate?, plan_id?, category? } → { conversation_id, reply, pii_masked } */
+export const supportChat = (payload) => request('/agents/support/chat', { method: 'POST', body: payload });
+export const listSupportEscalations = (status = 'OPEN') => request('/agents/support/escalations', { query: { status } });
+export const resolveSupportEscalation = (id, note) =>
+  request(`/agents/support/escalations/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: { note: note || null } });
+
 // ---- claim supporting documents ----
 const claimDocsPath = (claimId) => `/claims/${encodeURIComponent(claimId)}/documents`;
 /** Uploads one supporting document (multipart: file + doc_type). Resolves with the Document. */

@@ -1,10 +1,12 @@
 """Agent API (through the gateway as /api/agents/... when the AI profile is on).
 
 Admin: start advisory cases on demand, read runs and their audit trail, list review tasks, resume a paused run after
-deciding on the existing admin endpoint. Customer: ask the support agent about their own records.
+deciding on the existing admin endpoint, and work the support escalation queue. Customer: Ask CoverWise's support
+agent (their own records, policy questions answered from the documents, "Talk to a person").
 """
 
 import logging
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
@@ -17,10 +19,10 @@ from coverwise_common.errors import ApiError
 from coverwise_common.security import CurrentUser, get_current_user, require_admin
 from coverwise_common.text import clean_text
 
-from . import runner
+from . import escalations, runner
 from .database import database
 from .graph import ReviewDecision
-from .models import AgentRun, AgentStep, ReviewTask
+from .models import AgentRun, AgentStep, ReviewTask, SupportEscalation
 from .state import Actor, AgentContext, CaseKind
 from .tools import REGISTRY
 
@@ -53,6 +55,26 @@ class SupportMessage(BaseModel):
     @classmethod
     def sanitize(cls, v):
         return clean_text(v)
+
+
+class SupportChat(SupportMessage):
+    """One turn of an Ask CoverWise conversation with the support agent."""
+
+    conversation_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    escalate: bool = False  # the "Talk to a person" button
+    plan_id: int | None = Field(default=None, gt=0)  # the page the customer is asking from
+    category: Literal["health", "life", "motor", "travel"] | None = None
+
+
+class EscalationResolve(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("note")
+    @classmethod
+    def sanitize(cls, v):
+        return clean_text(v) or None
 
 
 def _run_out(run: AgentRun) -> dict:
@@ -219,6 +241,31 @@ def list_tools(admin: CurrentUser = Depends(require_admin)):
     ]
 
 
+def _customer_guard(user: CurrentUser, message: str) -> tuple[str, bool]:
+    if user.is_admin:
+        raise ApiError(403, "The support agent is for customers")
+    guard = check_user_input(message, max_chars=500)
+    if not guard.allowed:
+        logger.warning("support_input_blocked", extra={"reason": guard.reason, "user_id": user.id})
+        raise ApiError(400, "Please rephrase your question about your claims, KYC or policies.", "MESSAGE_REFUSED")
+    return mask_pii(message)
+
+
+def _run_support(db: Session, request: Request, user: CurrentUser, message: str, conversation: dict | None) -> str:
+    actor = Actor(user_id=user.id, role="customer")
+    run = runner.create_run(db, CaseKind.CUSTOMER_MESSAGE, user.id, actor)
+    state = runner.initial_state(run, actor, message)
+    if conversation is not None:
+        state["conversation"] = conversation
+    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or None
+    finished = runner.execute(
+        run.id, state, AgentContext(user_token=token, request_id=_request_id(request)), database.SessionLocal
+    )
+    if finished is None:
+        raise ApiError(502, "The support agent is unavailable right now")
+    return run.id
+
+
 @router.post("/support/messages")
 def support_message(
     body: SupportMessage,
@@ -226,22 +273,59 @@ def support_message(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(database.session),
 ):
-    """Customer support agent (foundation): answers status questions from the customer's own records."""
-    if user.is_admin:
-        raise ApiError(403, "The support agent is for customers")
-    guard = check_user_input(body.message, max_chars=500)
-    if not guard.allowed:
-        raise ApiError(400, "Please rephrase your question about your claims, KYC or policies.", "MESSAGE_REFUSED")
-    message, _ = mask_pii(body.message)
-    actor = Actor(user_id=user.id, role="customer")
-    run = runner.create_run(db, CaseKind.CUSTOMER_MESSAGE, user.id, actor)
-    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or None
-    finished = runner.execute(
-        run.id,
-        runner.initial_state(run, actor, message),
-        AgentContext(user_token=token, request_id=_request_id(request)),
-        database.SessionLocal,
-    )
-    if finished is None:
-        raise ApiError(502, "The support agent is unavailable right now")
-    return {"run_id": run.id, **runner.customer_view(runner.state_values(run.id))}
+    """One-off question about the customer's own records (no conversation memory). Ask CoverWise uses /support/chat."""
+    message, _ = _customer_guard(user, body.message)
+    run_id = _run_support(db, request, user, message, None)
+    return {"run_id": run_id, **runner.customer_view(runner.state_values(run_id))}
+
+
+@router.post("/support/chat")
+def support_chat(
+    body: SupportChat,
+    request: Request,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(database.session),
+):
+    """Ask CoverWise for signed-in customers: own records, policy questions (existing assistant, cited), clarifying
+    questions and "Talk to a person". Read-only: it never changes a policy, claim, KYC record or payment."""
+    message, pii = _customer_guard(user, body.message)
+    scope = {k: v for k, v in {"plan_id": body.plan_id, "category": body.category}.items() if v is not None}
+    conv = escalations.conversation_for(db, user.id, body.conversation_id, scope)
+    if conv is None:
+        raise ApiError(404, "Conversation not found")
+    run_id = _run_support(db, request, user, message, escalations.context(conv, body.escalate))
+    values = runner.state_values(run_id)
+    reply = runner.customer_view(values)["reply"] or {}
+    rag = next((i["data"] for i in (values.get("evidence") or {}).values() if i.get("source") == "policy_answer"), None)
+    escalations.remember(db, conv, message, reply, values.get("support") or {}, (rag or {}).get("conversation_id"))
+    return {"conversation_id": conv.id, "run_id": run_id, "reply": reply, "pii_masked": pii}
+
+
+@router.get("/support/escalations")
+def list_escalations(
+    status: Literal["OPEN", "RESOLVED"] = "OPEN",
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(database.session),
+):
+    """The support team's queue of customers who asked for a person (or could not be answered twice)."""
+    q = select(SupportEscalation).where(SupportEscalation.status == status)
+    return [escalations.admin_out(e) for e in db.scalars(q.order_by(SupportEscalation.created_at.desc()).limit(200))]
+
+
+@router.post("/support/escalations/{escalation_id}/resolve")
+def resolve_escalation(
+    escalation_id: int,
+    body: EscalationResolve,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(database.session),
+):
+    """A person closes the escalation after contacting the customer. The agent never closes one."""
+    row = db.get(SupportEscalation, escalation_id)
+    if row is None:
+        raise ApiError(404, "Escalation not found")
+    if row.status != "OPEN":
+        raise ApiError(409, "This escalation is already resolved", "NOT_OPEN")
+    row.status, row.resolved_by, row.resolution_note = "RESOLVED", admin.id, body.note
+    row.resolved_at = datetime.now(UTC)
+    db.commit()
+    return escalations.admin_out(row)

@@ -2,19 +2,18 @@
 
 Every agent runs a plan -> tool call -> observe loop over its allow-listed, read-only tools and writes cited evidence
 to the shared state. P1 adds the Fraud agent's deterministic score, explanation and escalation (app/fraud.py), P2 the
-KYC note (app/kyc.py) and P3 the claim assessment (app/claim.py); support answers (P4) follow. Nothing here can change
-a claim, a KYC record, a policy or a payment.
+KYC note (app/kyc.py), P3 the claim assessment (app/claim.py) and P4 the support agent (app/support.py). Nothing
+here can change a claim, a KYC record, a policy or a payment.
 
 Planners are deterministic (no LLM): with AI_PROVIDER=fake, and later as the guard rail around a model-driven planner,
 each step is (tool, arguments derived from evidence, reason). Arguments come only from the case subject and
 evidence already gathered, and the executor re-checks every call (tools.authorize).
 """
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import tools
+from . import support, tools
 from .state import CaseKind, ToolCall, new_id
 from .tools import CLAIM, FRAUD, KYC, SUPPORT
 
@@ -150,9 +149,8 @@ def _done(state: dict, agent: str, step: Step, args: dict) -> bool:
 def plan(agent: str, state: dict) -> list[dict]:
     """Next tool calls for `agent`: every step not yet done whose arguments can be resolved now. [] = finished."""
     if agent == SUPPORT:
-        steps = support_steps(state)
-    else:
-        steps = PLAYBOOKS[agent] + (wording_steps(state) if agent == CLAIM else [])
+        return support.plan(state)  # intent-driven, owner-scoped (app/support.py)
+    steps = PLAYBOOKS[agent] + (wording_steps(state) if agent == CLAIM else [])
     calls = []
     for step in steps:
         if not step.keyed and attempted(state, agent, step.tool):
@@ -162,91 +160,6 @@ def plan(agent: str, state: dict) -> list[dict]:
             continue
         calls.append(ToolCall(id=new_id(), agent=agent, tool=step.tool, args=args, reason=step.reason))
     return [c.model_dump() for c in calls]
-
-
-# ---------------------------------------------------------------- customer support (intent -> owner-scoped tools)
-CLAIM_NUMBER = re.compile(r"\bCLM-\d{4}-[0-9A-F]{6}\b", re.I)  # claims-service format, e.g. CLM-2612-1A2B3C
-INTENTS = {
-    "claim_status": re.compile(r"\bclaims?\b", re.I),
-    "kyc_status": re.compile(r"\b(kyc|identity|id proof|verification)\b", re.I),
-    "policy_status": re.compile(r"\b(polic(y|ies)|cover(age)?|renew(al)?)\b", re.I),
-}
-
-
-def intents(message: str | None) -> list[str]:
-    return [name for name, pattern in INTENTS.items() if pattern.search(message or "")]
-
-
-def _claim_mentioned(state: dict) -> dict | None:
-    claims = evidence(state, "my_claims")
-    if not isinstance(claims, list) or not claims:
-        return None
-    match = CLAIM_NUMBER.search(state.get("message") or "")
-    if match:
-        chosen = next((c for c in claims if c.get("claim_number", "").upper() == match.group(0).upper()), None)
-    else:
-        chosen = claims[0] if len(claims) == 1 else None
-    return {"claim_id": chosen["id"]} if chosen else None
-
-
-def support_steps(state: dict) -> list[Step]:
-    found = intents(state.get("message"))
-    steps = []
-    if "claim_status" in found:
-        steps += [
-            Step("my_claims", lambda s: {}, "List the customer's own claims"),
-            Step("my_claim", _claim_mentioned, "Open the claim the customer asked about"),
-        ]
-    if "kyc_status" in found:
-        steps.append(Step("my_kyc", lambda s: {}, "Read the customer's own KYC status"))
-    if "policy_status" in found:
-        steps.append(Step("my_policies", lambda s: {}, "List the customer's own policies"))
-    return steps
-
-
-def support_reply(state: dict) -> dict:
-    """Customer-safe answer from the customer's own records only (no admin findings, no fraud data)."""
-    lines, cards = [], []
-    claim = evidence(state, "my_claim")
-    claims = evidence(state, "my_claims")
-    if isinstance(claim, dict) and claim.get("claim_number"):
-        lines.append(f"Your claim {claim['claim_number']} is {claim['status'].replace('_', ' ').lower()}.")
-        cards.append(
-            {"type": "claim", "id": claim.get("id"), "label": claim["claim_number"], "status": claim["status"]}
-        )
-    elif isinstance(claims, list):
-        if claims:
-            lines.append(f"You have {len(claims)} claim(s). Tell me the claim number to see its timeline.")
-            cards += [
-                {"type": "claim", "id": c.get("id"), "label": c.get("claim_number"), "status": c.get("status")}
-                for c in claims[:5]
-            ]
-        else:
-            lines.append("You have no claims yet.")
-    kyc = evidence(state, "my_kyc")
-    if isinstance(kyc, dict) and kyc.get("status"):
-        lines.append(f"Your KYC status is {kyc['status'].replace('_', ' ').lower()}.")
-        cards.append({"type": "kyc", "label": "KYC", "status": kyc["status"]})
-    policies = evidence(state, "my_policies")
-    if isinstance(policies, list):
-        active = [p for p in policies if p.get("status") == "ACTIVE"]
-        lines.append(
-            f"You have {len(active)} active polic{'y' if len(active) == 1 else 'ies'}."
-            if policies
-            else "You have no policies yet."
-        )
-        cards += [
-            {"type": "policy", "id": p.get("id"), "label": p.get("policy_number"), "status": p.get("status")}
-            for p in policies[:5]
-        ]
-    if any(not r.get("ok") for r in state.get("tool_results") or []):
-        lines.append("Some details are not available right now. Please try again later.")
-    if not lines:
-        lines.append(
-            "I can tell you the status of your claims, KYC and policies. For questions about what a policy "
-            "covers, ask the policy assistant."
-        )
-    return {"text": " ".join(lines), "cards": cards}
 
 
 # ---------------------------------------------------------------- admin contributions

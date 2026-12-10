@@ -30,7 +30,13 @@ def call(tool, agent, **args):
 # ---------------------------------------------------------------- the registry itself
 def test_every_registered_tool_is_read_only():
     for tool in tools.REGISTRY.all():
-        assert tool.method == "GET" or (tool.service, tool.path) == ("rag", "/internal/search"), tool.name
+        posts = {("rag", "/internal/search"), ("rag", "/assistant/chat")}  # wording search; the policy assistant
+        assert tool.method == "GET" or (tool.service, tool.path) in posts, tool.name
+        if (tool.service, tool.path) == ("rag", "/assistant/chat"):  # only the support agent, with the customer's token
+            assert tool.agents == {"support_agent"} and tool.scope == "owner", tool.name
+        if (tool.service, tool.path) == ("payment", "/payments"):  # the customer's own history, read-only
+            assert (tool.method, tool.scope, tool.agents) == ("GET", "owner", {"support_agent"}), tool.name
+            continue
         assert not tools._decision_route(tool.path), tool.name
 
 
@@ -44,6 +50,10 @@ def test_every_registered_tool_is_read_only():
         ("GET", "claims", "/claims/admin/all", "owner"),  # admin-wide listing
         ("GET", "claims", "/internal/claims/{claim_id}/review-bundle", "owner"),  # customer tool on an internal route
         ("GET", "claims", "/claims/{claim_id}", "admin"),  # admin tool on a public route
+        ("GET", "payment", "/payments/{payment_id}/retry-activation", "owner"),  # only GET /payments is exempt
+        ("GET", "payment", "/payments/admin/all", "owner"),
+        ("POST", "rag", "/assistant/feedback", "owner"),  # only the answer endpoint may be POSTed
+        ("GET", "policy", "/policies/{policy_id}/cancel", "owner"),
     ],
 )
 def test_write_and_decision_tools_cannot_be_registered(method, service, path, scope):
@@ -63,7 +73,12 @@ def test_agent_code_never_calls_write_methods_directly():
 def test_allow_lists_and_model_tool_specs_follow_agent_roles():
     names = {agent: {t.name for t in tools.REGISTRY.for_agent(agent)} for agent in tools.REGISTRY_AGENTS}
     assert names["kyc_agent"] == {"kyc_submission_summary", "kyc_assessment", "customer_kyc_status"}
-    assert names["support_agent"] == {"my_claims", "my_claim", "my_kyc", "my_policies"}
+    assert names["support_agent"] == {
+        "my_claims", "my_claim", "my_claim_documents", "my_kyc", "my_policies", "my_policy", "my_payments",
+        "policy_answer",
+    }  # fmt: skip
+    support_tools = [tools.REGISTRY.get(n) for n in names["support_agent"]]
+    assert all(t.scope == "owner" and not t.path.startswith("/internal/") for t in support_tools)
     assert not names["support_agent"] & (names["claim_agent"] | names["kyc_agent"] | names["fraud_agent"])
     spec = tools.REGISTRY.specs("claim_agent")
     assert {s["function"]["name"] for s in spec} == names["claim_agent"]

@@ -106,7 +106,7 @@ def rate_rules(method: str, full_path: str) -> list[str]:
         names.append("login")
     elif method == "POST" and full_path == "auth/register":
         names.append("register")
-    elif method == "POST" and full_path in ("assistant/chat", "agents/support/messages"):
+    elif method == "POST" and full_path in ("assistant/chat", "agents/support/messages", "agents/support/chat"):
         names.append("chat")
     elif method == "POST" and (
         full_path in ("documents", "customers/me/kyc") or re.fullmatch(r"claims/[^/]+/documents", full_path)

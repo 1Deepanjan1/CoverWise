@@ -28,6 +28,19 @@ const DONE = {
   pii_masked: false,
 };
 
+const SUPPORT_DONE = {
+  conversation_id: 'a'.repeat(32),
+  run_id: 'r1',
+  pii_masked: false,
+  reply: { text: DONE.answer, citations: DONE.citations, cards: [], intents: ['policy_question'], answered: true, message_id: 7 },
+};
+
+function mockJson(body, status = 200) {
+  const fn = vi.fn().mockResolvedValue({ ok: status < 300, status, text: () => Promise.resolve(JSON.stringify(body)) });
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   clearSession();
@@ -82,22 +95,24 @@ describe('AssistantLauncher', () => {
     expect(screen.queryByRole('button', { name: /ask coverwise/i })).not.toBeInTheDocument();
   });
 
-  it('sends the question with the plan scope and shows the cited answer', async () => {
+  it('sends a signed-in customer\'s question to the support agent with the plan scope and shows the cited answer', async () => {
     saveSession({ token: 'tok', user: { id: 1, role: 'customer', full_name: 'Asha' } });
-    const fetchFn = mockStream(sse([['meta', { conversation_id: 'c-1' }], ['token', { text: 'Pre' }], ['done', DONE]]));
+    const fetchFn = mockJson(SUPPORT_DONE);
     renderWithProviders(<AssistantLauncher />, { route: '/plans/1', path: '/plans/:id' });
     await userEvent.click(screen.getByRole('button', { name: /open ask coverwise/i }));
     await userEvent.type(screen.getByLabelText('Your question'), 'What is the waiting period?');
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText(DONE.answer)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /\[1\] Aster Care Plus Policy Wording/ })).toBeInTheDocument();
-    expect(JSON.parse(fetchFn.mock.calls[0][1].body).plan_id).toBe(1);
+    const [url, opts] = fetchFn.mock.calls[0];
+    expect(url).toMatch(/\/agents\/support\/chat$/);
+    expect(JSON.parse(opts.body)).toMatchObject({ message: 'What is the waiting period?', plan_id: 1, escalate: false });
     expect(screen.getByRole('button', { name: 'Helpful' })).toBeInTheDocument();
   });
 
   it('shows refusals and the privacy note', async () => {
     saveSession({ token: 'tok', user: { id: 1, role: 'customer' } });
-    mockStream(sse([['done', { ...DONE, answer: 'I couldn’t find this.', citations: [], refused: true, pii_masked: true }]]));
+    mockJson({ conversation_id: 'a'.repeat(32), pii_masked: true, reply: { text: 'I couldn’t find this.', cards: [], intents: ['policy_question'], answered: false } });
     renderWithProviders(<AssistantLauncher />, { route: '/dashboard', path: '/dashboard' });
     await userEvent.click(screen.getByRole('button', { name: /open ask coverwise/i }));
     await userEvent.type(screen.getByLabelText('Your question'), 'My PAN is ABCDE1234F, am I covered?');
@@ -105,6 +120,19 @@ describe('AssistantLauncher', () => {
     expect(await screen.findByText('I couldn’t find this.')).toBeInTheDocument();
     expect(screen.getByText(/personal details you typed were removed/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Helpful' })).not.toBeInTheDocument();
+  });
+
+  it('admins keep the streamed policy assistant with sources (existing RAG path)', async () => {
+    saveSession({ token: 'tok', user: { id: 9, role: 'admin' } });
+    const fetchFn = mockStream(sse([['meta', { conversation_id: 'c-1' }], ['token', { text: 'Pre' }], ['done', DONE]]));
+    renderWithProviders(<AssistantLauncher />, { route: '/plans/1', path: '/plans/:id' });
+    await userEvent.click(screen.getByRole('button', { name: /open ask coverwise/i }));
+    await userEvent.type(screen.getByLabelText('Your question'), 'What is the waiting period?');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(DONE.answer)).toBeInTheDocument();
+    expect(fetchFn.mock.calls[0][0]).toMatch(/\/assistant\/chat$/);
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body).plan_id).toBe(1);
+    expect(screen.queryByRole('button', { name: 'Talk to a person' })).not.toBeInTheDocument();
   });
 });
 

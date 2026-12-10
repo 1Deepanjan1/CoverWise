@@ -67,3 +67,44 @@ class ReviewTask(Base):
     observed_outcome: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SupportConversation(Base):
+    """One Ask CoverWise conversation with the support agent. Only masked customer text is kept (the last few turns,
+    for the support team if the customer is escalated), never records fetched from other services."""
+
+    __tablename__ = "support_conversations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    rag_conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # the assistant's thread
+    pending: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # the clarifying question awaiting an answer
+    unresolved: Mapped[int] = mapped_column(Integer, default=0)  # consecutive turns without an answer
+    scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # plan_id / category of the page asked from
+    recent: Mapped[list | None] = mapped_column(JSON, nullable=True)  # last masked customer messages (max 6)
+    turns: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SupportEscalation(Base):
+    """A customer's request for a person. Only the support team closes it (closing is a human action)."""
+
+    __tablename__ = "support_escalations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    reason: Mapped[str] = mapped_column(String(30))  # CUSTOMER_REQUEST / UNRESOLVED
+    topics: Mapped[list | None] = mapped_column(JSON, nullable=True)  # intents, e.g. ["claim_status"]
+    summary: Mapped[str] = mapped_column(Text)  # the customer's recent messages, PII-masked
+    status: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)  # OPEN / RESOLVED
+    resolved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def reference(self) -> str:
+        return f"ESC-{self.id:05d}"

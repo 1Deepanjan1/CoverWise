@@ -19,6 +19,11 @@ agent as a nested subgraph (collaboration through LangGraph, not chat):
     plan <-> act -> assess -(pending/unavailable?)-> explain -> finish
                           -(no cover wording?)-> coverage_missing -> fraud_agent -> quality_gate -> explain -> finish
                           -(otherwise)-------------------------> fraud_agent -> quality_gate -> explain -> finish
+The support_agent (P4) answers the customer from their own records and the policy documents:
+    classify (intents per clause) -> plan <-> act (owner-scoped tools, the policy assistant) -> resolve
+        -(asked for a person / unanswered twice?)-> escalate -> compose
+        -(several claims / unclear topic?)-> compose (clarifying question)
+        -(otherwise)-> compose
 All agents read and write the same shared state (state.CaseState). Checkpoints are written
 after every step, so a run that stops at human_review survives restarts and resumes where it left off.
 """
@@ -38,7 +43,7 @@ from sqlalchemy import select
 
 from coverwise_common.text import clean_text
 
-from . import agents, claim, fraud, kyc, tools
+from . import agents, claim, escalations, fraud, kyc, support, tools
 from .checkpoint import get_checkpointer
 from .database import database
 from .models import AgentStep, ReviewTask
@@ -424,8 +429,60 @@ def _finish_fraud(state: CaseState) -> dict:
     return {"route": route, "trace": [route]}
 
 
+# ---------------------------------------------------------------- Customer Support Agent (P4)
+def support_classify(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Rules only: intents per clause, the policy part of the message, references, answers to our last question."""
+    conversation = state.get("conversation") or {}
+    found = support.classify(state.get("message") or "", conversation, bool(conversation.get("escalate")))
+    reason = f"intents {', '.join(found['intents']) or 'none'} in {found['clauses']} clause(s)"
+    return {"support": found, **_route("plan", reason, SUPPORT)}
+
+
+def support_resolve(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    decision = support.resolve(state)
+    to = "escalate" if decision["next"] == "escalate" else "compose"
+    return {
+        "support": {**(state.get("support") or {}), "resolution": decision},
+        **_route(to, decision["reason"], SUPPORT),
+    }
+
+
+def after_support_resolve(state: CaseState) -> str:
+    return "escalate" if ((state.get("support") or {}).get("resolution") or {}).get("next") == "escalate" else "compose"
+
+
+def support_escalate(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Hand-off to a person: an escalation row in agent-service's own table. Nothing else is changed."""
+    intents = (state.get("support") or {}).get("intents") or []
+    reason = "CUSTOMER_REQUEST" if "human" in intents else "UNRESOLVED"
+    created = escalations.create(state, reason)
+    update = {"support": {**(state.get("support") or {}), "escalation": created}}
+    return {**update, **_route("compose", f"escalated to the support team ({reason})", SUPPORT)}
+
+
 def _finish_support(state: CaseState) -> dict:
-    return {"reply": agents.support_reply(state)}
+    return {"reply": support.compose(state)}
+
+
+def build_support_agent():
+    """classify -> plan <-> act -> resolve -(person?)-> escalate -> compose
+    -(otherwise)-> compose (an answer or a clarifying question)"""
+    plan_node, act_node, after_plan = _loop_nodes(SUPPORT, "resolve")
+    graph = StateGraph(CaseState, context_schema=AgentContext)
+    graph.add_node("classify", audited("classify", SUPPORT)(support_classify))
+    graph.add_node("plan", audited("plan", SUPPORT)(plan_node))
+    graph.add_node("act", audited("act", SUPPORT)(act_node))
+    graph.add_node("resolve", audited("resolve", SUPPORT)(support_resolve))
+    graph.add_node("escalate", audited("escalate", SUPPORT)(support_escalate))
+    graph.add_node("compose", audited("compose", SUPPORT)(_finish_node(SUPPORT, _finish_support)))
+    graph.add_edge(START, "classify")
+    graph.add_edge("classify", "plan")
+    graph.add_conditional_edges("plan", after_plan, {"act": "act", "resolve": "resolve"})
+    graph.add_edge("act", "plan")
+    graph.add_conditional_edges("resolve", after_support_resolve, {"escalate": "escalate", "compose": "compose"})
+    graph.add_edge("escalate", "compose")
+    graph.add_edge("compose", END)
+    return graph.compile(name=SUPPORT)
 
 
 def after_agent(state: CaseState) -> str:
@@ -548,7 +605,7 @@ def build_graph(checkpointer=None):
     graph.add_node(KYC, build_kyc_agent())
     graph.add_node(CLAIM, build_claim_agent())
     graph.add_node(FRAUD, build_fraud_agent())
-    graph.add_node(SUPPORT, build_agent(SUPPORT, _finish_support))
+    graph.add_node(SUPPORT, build_support_agent())
     graph.add_node("assemble", audited("assemble")(assemble))
     graph.add_node("subject_missing", audited("subject_missing")(subject_missing))
     graph.add_node("human_review", audited("human_review")(human_review))
