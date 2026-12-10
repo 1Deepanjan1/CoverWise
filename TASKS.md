@@ -302,7 +302,7 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Admin UI:** "AI KYC note" panel in the KYC review dialog and a new "AI review" tab (pending/resolved tasks, kind and risk filters, findings, evidence, routing, next steps, outcomes). `useFraudCheck` generalised to `useAgentCase`. Customer views unchanged.
   - **Evaluation:** 20 synthetic cases (`data-seed/agents/kyc_cases.json`) through the real checks; agreement 0.95, gate test and report.
   - **Fix:** review-task listing returned 500 on P0-era drafts (`"fraud": "NOT_SCORED"`), a P1 bug; regression test added.
-  - **Tests:** unit runner green (customer 76, agent 81, 120 contracts), Vitest 91, live 167 passed / 2 skipped.
+  - **Tests:** unit runner green (customer 76, agent 81, 120 contracts), Vitest 91, live 167 passed / 2 skipped; customer 77 after the wording fix.
 - [ ] P3 Claim Assessment Agent.
 - [ ] P4 Customer Support Agent (assistant integration, escalations).
 - [ ] P5 Multi-agent hardening, evaluations.

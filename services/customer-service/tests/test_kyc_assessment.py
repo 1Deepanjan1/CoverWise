@@ -193,3 +193,16 @@ def test_endpoint_name_mismatch(client):
     body = client.get(f"/internal/customers/kyc/{sid}/assessment", headers=internal_header()).json()
     assert body["note"] == "NEEDS_ATTENTION" and "NAME_MISMATCH" in [r["code"] for r in body["reasons"]]
     assert "KAVYA" not in json.dumps(body) and "Neel" not in json.dumps(body)
+
+
+def test_likely_invalid_from_identity_risk_alone_does_not_claim_a_hard_failure():
+    from app.kyc_assessment import HIGH_IDENTITY_ACTION, NOTE_ACTIONS
+
+    summary = {"id": 3, "doc_type": "PAN", "verification_status": "FLAGGED", "review_decision": None,
+               "file_available": True, "findings": [{"code": "ID_IN_USE", "severity": "flag"},
+                                                     {"code": "DUPLICATE_DOCUMENT", "severity": "flag"}],
+               "customer_history": {"submissions": 1, "rejected": 0}}  # fmt: skip
+    result = kyc_assessment.assess(summary, {"id_shared_with_accounts": 1, "file_shared_with_accounts": 1})
+    assert (result["note"], result["identity"]["band"]) == ("LIKELY_INVALID", "HIGH")
+    assert result["recommended_actions"][0] == HIGH_IDENTITY_ACTION
+    assert NOTE_ACTIONS["LIKELY_INVALID"] not in result["recommended_actions"]

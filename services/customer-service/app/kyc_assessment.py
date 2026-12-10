@@ -158,6 +158,10 @@ NOTE_ACTIONS = {
     "NEEDS_ATTENTION": "Confirm each listed item on the document image before deciding.",
     "LIKELY_INVALID": "The document fails a hard check: confirm it on the image; a new document is likely needed.",
 }
+HIGH_IDENTITY_ACTION = (
+    "Identity risk is high (the ID number or file is on other accounts): confirm who the document belongs to before "
+    "deciding."
+)
 MANUAL_ACTION = "Automatic checks did not produce a usable result: check the document by hand."
 PENDING_ACTION = "Automatic checks are still running: run the AI review again once they finish."
 ADVISORY_ACTION = "This note is advisory: decide on the evidence with the existing KYC review."
@@ -246,7 +250,7 @@ def assess(summary: dict, signals: dict | None) -> dict:
         note = "NEEDS_ATTENTION"
     else:
         note = "LOOKS_CONSISTENT"
-    actions = [NOTE_ACTIONS[note]]
+    actions = [HIGH_IDENTITY_ACTION if note == "LIKELY_INVALID" and not hard else NOTE_ACTIONS[note]]
     actions += [r["next_step"] for r in reasons if r["severity"] != "low"]
     if band != "LOW":
         actions.append("Identity risk: check this customer's open claims with a fraud screen.")
