@@ -25,6 +25,61 @@ CHECKPOINT_DB = _tmp / "checkpoints.db"
 AGENT_DB = _tmp / "test.db"
 
 
+WORDING_SECTIONS = {
+    "covered": "3. What is covered",
+    "exclusions": "6. Exclusions",
+    "waiting periods": "4. Waiting periods",
+    "co-payment": "5. Co-payment and limits",
+    "claim documents": "7. How to make a claim",
+}
+WORDING_TEXT = {
+    "3. What is covered": "In-patient hospitalisation expenses up to the sum insured.",
+    "6. Exclusions": "The following are not covered: Cosmetic surgery; Self-inflicted injuries.",
+    "4. Waiting periods": "Initial waiting period: 30 days from the policy start date, except for accidents.",
+    "5. Co-payment and limits": "Co-payment: 0% of each admissible claim.",
+    "7. How to make a claim": "Documents: claim form, discharge summary, original bills, prescriptions.",
+}
+TOPICS = {
+    "cover": ("what is covered sum insured benefits", ["covered", "benefit", "sum assured", "about this policy"]),
+    "exclusions": ("exclusions what is not covered", ["exclusion"]),
+    "waiting_periods": ("waiting periods initial waiting period pre-existing diseases", ["waiting period"]),
+    "limits": ("co-payment limits deductible", ["co-payment", "limit", "deductible"]),
+    "claims": ("how to make a claim documents time limit", ["claim"]),
+}
+
+
+def reason(code, effect, text, topic, evidence=None):
+    evidence = evidence or [{"type": "claim", "ref": "CLM", "detail": code}]
+    return {"code": code, "category": "test", "effect": effect, "reason": text, "next_step": f"Check {code}.",
+            "wording_topic": topic, "evidence": evidence}  # fmt: skip
+
+
+def claim_result(c, suggestion, reasons=(), missing=(), low=None, high=None, status="ASSESSED",
+                 topics=("cover", "exclusions", "waiting_periods", "claims")):  # fmt: skip
+    """A claims-service claim assessment for claim `c` (shape of app/claim_assessment.assess)."""
+    claimed = c["amount_claimed"]
+    low = claimed if low is None else low
+    high = claimed if high is None else high
+    return {
+        "claim_id": c["id"], "claim_number": c["claim_number"], "claim_status": c["status"],
+        "category": c["category"], "claim_type": c["claim_type"], "amount_claimed": claimed,
+        "policy": {"policy_number": "CW-HLT-2026-000021", "status": "ACTIVE", "start_date": "2026-06-01",
+                   "end_date": "2027-05-31", "sum_insured": 500000.0, "plan_id": 3},
+        "plan_terms_available": True, "status": status,
+        "suggestion": None if status != "ASSESSED" else suggestion,
+        "reasons": list(reasons), "missing_evidence": list(missing), "inconsistencies": [],
+        "payable_range": {"low": low, "high": high, "currency": "INR", "if_admissible": True,
+                          "steps": [{"step": "Amount claimed", "low": claimed, "high": claimed}]},
+        "wording_topics": [{"topic": t, "query": TOPICS[t][0], "sections": TOPICS[t][1]} for t in topics],
+        "categories": ["test"], "rules_version": "claim-v1", "advisory": True,
+        "disclaimer": "Advisory assessment.",
+        "recommended_actions": ["Obtain or confirm each listed item before deciding."]
+        + [r["next_step"] for r in reasons] + ["This assessment is advisory."]
+        if status == "ASSESSED"
+        else ["Document checks are still running: prepare the AI assessment again once they finish."],
+    }  # fmt: skip
+
+
 class FakeServices:
     """Stands in for the claims, customer, policy and rag services. Owner routes check the customer's token like the
     real services do (other customers' records are 404). Every call is recorded."""
@@ -86,6 +141,9 @@ class FakeServices:
         }
         self.fraud: dict[int, dict] = {}  # per-test overrides of the scorer's result
         self.assessments: dict[int, dict | Exception] = {}  # per-test overrides of the KYC assessment
+        self.claim_assessments: dict[int, dict | Exception] = {}  # per-test overrides of the claim assessment
+        self.wording_sections = dict(WORDING_SECTIONS)  # topic word in the query -> section heading returned
+        self.searches: list[dict] = []
         self.kyc = {
             31: {
                 "id": 31,
@@ -192,6 +250,21 @@ class FakeServices:
             "overall_status": "UNDER_REVIEW",
         }
 
+    def claim_assessment(self, claim_id):
+        """What claims-service's deterministic claim assessment returns (shape of app/claim_assessment.py)."""
+        override = self.claim_assessments.get(claim_id)
+        if isinstance(override, Exception):
+            raise override
+        if override is not None:
+            return override
+        c = self.claims[claim_id]
+        return claim_result(c, suggestion="NEEDS_INFORMATION", reasons=[
+            reason("CLAIM_EXCEEDS_BILLED", "information", "The claimed amount is more than the billed documents total.",
+                   None),
+            reason("MISSING_REQUIRED_DOCUMENT", "information", "A required document is missing: discharge summary.",
+                   "claims"),
+        ], missing=["discharge summary"], low=38000.0, high=38000.0)  # fmt: skip
+
     def bundle(self, claim_id):
         c = self.claims[claim_id]
         return {
@@ -216,16 +289,22 @@ class FakeServices:
         parts = path.strip("/").split("/")
         if token is None:  # internal (admin tools)
             if path == "/internal/search" and method == "POST":
-                return [
-                    {
-                        "chunk_id": 7,
-                        "document_id": 2,
-                        "title": "Aster Care Plus wording",
-                        "section": "Waiting periods",
-                        "score": 0.8,
-                        "content": "30-day initial waiting period except accidents.",
-                    }
-                ]
+                self.searches.append(json)
+                query = (json or {}).get("query", "")
+                hits = [
+                    {"chunk_id": 100 + i, "document_id": 2, "title": "Aster Care Plus Policy Wording",
+                     "section": section, "page_from": 1 + i, "page_to": 1 + i, "score": 0.8,
+                     "content": WORDING_TEXT.get(section, "Policy wording text.")}
+                    for i, (word, section) in enumerate(self.wording_sections.items()) if word in query
+                ]  # fmt: skip
+                return hits or [{"chunk_id": 7, "document_id": 2, "title": "Aster Care Plus Policy Wording",
+                                 "section": "2. Definitions", "score": 0.8,
+                                 "content": "Hospitalisation means admission for at least 24 hours."}]  # fmt: skip
+            if parts[:2] == ["internal", "claims"] and parts[3] == "assessment":
+                cid = int(parts[2])
+                if cid not in self.claims:
+                    raise ApiError(404, "Claim not found")
+                return self.claim_assessment(cid)
             if parts[:2] == ["internal", "claims"] and parts[3] == "fraud-signals":
                 cid = int(parts[2])
                 if cid not in self.claims:

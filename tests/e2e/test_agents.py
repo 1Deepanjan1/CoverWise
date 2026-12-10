@@ -1,6 +1,7 @@
-"""Live: the LangGraph agent-service through the gateway (P0 foundations, P1 Fraud Detection Agent).
+"""Live: the LangGraph agent-service through the gateway (P0 foundations, P1 Fraud, P2 KYC, P3 Claim Assessment).
 
-An admin starts an advisory claim review on demand; the Claim agent hands off to the Fraud agent; the run stops at
+An admin starts an advisory claim review on demand; the Claim Assessment agent assesses the claim with cited policy
+wording (RAG) and hands off to the Fraud agent; the run stops at
 human review without touching the claim; the admin decides on the EXISTING claims endpoint and resumes the run, which
 records the outcome. A customer asks the support agent about their own claim and cannot see anyone else's.
 Fake AI provider only; all data is fictional.
@@ -59,12 +60,40 @@ def test_claim_review_agents_stop_for_a_person_and_record_the_decision(http, adm
     run = _wait_run(http, r.json()["id"], admin_headers)
     assert run["status"] == "WAITING_REVIEW", run
     state = run["state"]
-    assert state["completed_agents"] == ["claim_agent", "fraud_agent"]
+    assert state["completed_agents"] == ["fraud_agent", "claim_agent"]  # the fraud agent runs inside the claim agent
     assert {k.split(":")[0] for k in state["evidence"]} >= {
         "claim_review_bundle",
+        "claim_assessment",
         "policy_details",
         "customer_kyc_status",
+        "policy_wording_search",
     }
+    # P3: the claim assessment. The policy started today and this is an illness, so the initial waiting period applies;
+    # no documents were uploaded, so evidence is missing. Advisory only.
+    c = state["claim"]
+    assert c["status"] == "ASSESSED" and c["advisory"] is True, c
+    codes = {r["code"] for r in c["reasons"]}
+    assert {"INITIAL_WAITING_PERIOD", "NO_DOCUMENTS"} <= codes, codes
+    assert c["suggestion"] in ("LIKELY_NOT_PAYABLE", "NEEDS_INFORMATION") and c["missing_evidence"]
+    assert c["payable_range"]["high"] <= 25000 and c["payable_range"]["if_admissible"] is True
+    # citations come from the real policy wording (rag-service), each from a section that matches its topic
+    assert c["citations"], c["coverage"]
+    words = {
+        "cover": ("covered", "benefit", "about this policy", "sum assured"),
+        "exclusions": ("exclusion",),
+        "waiting_periods": ("waiting period",),
+        "limits": ("co-payment", "limit", "deductible"),
+        "claims": ("claim",),
+    }
+    for cite in c["citations"]:
+        assert any(w in cite["section"].lower() for w in words[cite["topic"]]), cite
+        assert cite["title"].endswith("Policy Wording") and cite["untrusted"] is True
+    assert "Kavya" not in str(c) and "day-care" not in str(c)  # no names, and the description is not copied
+    queue = http.get(f"{API}/agents/review-tasks", headers=admin_headers).json()
+    assert any(t["subject_id"] == claim["id"] and t["claim_suggestion"] == c["suggestion"] for t in queue)
+    mine = http.get(f"{API}/claims/{claim['id']}", headers=h).text.lower()
+    assert "payable" not in mine and "assessment" not in mine
+    assert http.get(f"{API}/internal/claims/{claim['id']}/assessment", headers=h).status_code in (401, 403, 404)
     assert state["draft"]["advisory"] is True and state["draft"]["recommendation"] is None
     assert any(s["node"] == "human_review" and s["status"] == "waiting" for s in run["steps"])
     # the agents read the claim but did not change it

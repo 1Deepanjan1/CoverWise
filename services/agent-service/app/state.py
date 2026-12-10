@@ -67,6 +67,7 @@ class ToolResult(BaseModel):
     ok: bool
     error: str | None = None  # an error CODE (e.g. TOOL_NOT_ALLOWED, UPSTREAM_404), never upstream text
     evidence_key: str | None = None
+    call_key: str | None = None  # the evidence key the call targets, also when it failed (planner: do not retry)
     duration_ms: int = 0
 
 
@@ -141,6 +142,7 @@ class CaseState(TypedDict, total=False):
     findings: Annotated[list[dict], append_unique]  # {agent, code, severity, message, evidence_key}
     fraud: dict | None  # admin-only: the Fraud agent's copy of the deterministic score (P1)
     kyc: dict | None  # admin-only: the KYC agent's copy of the deterministic assessment (P2)
+    claim: dict | None  # admin-only: Claim agent assessment (rules + cited wording + quality gate, P3)
     draft: dict | None  # advisory output for the human reviewer
     reply: dict | None  # customer_message: customer-safe answer
     route: dict  # last routing decision {"from", "to", "reason"}

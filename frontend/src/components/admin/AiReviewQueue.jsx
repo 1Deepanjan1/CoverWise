@@ -2,7 +2,7 @@ import { formatDateTime } from '../../utils/format.js';
 import StatusBadge from '../StatusBadge.jsx';
 import { Badge, Button } from '../ui.jsx';
 import { KIND_LABELS, REVIEW_BANDS, REVIEW_KINDS, REVIEW_STATUSES, subjectLabel } from '../../utils/agents.js';
-import { BandBadge, NoteBadge } from './agentUi.jsx';
+import { BandBadge, NoteBadge, SuggestionBadge } from './agentUi.jsx';
 
 function Outcome({ task }) {
   if (task.status === 'OPEN') return <span className="small muted">Awaiting your decision</span>;
@@ -50,9 +50,10 @@ export default function AiReviewQueue({ tasks, onOpen }) {
                   <td>{subjectLabel(t)}</td>
                   <td>
                     <div className="row">
+                      <SuggestionBadge suggestion={t.claim_suggestion} />
                       <NoteBadge note={t.kyc_note} />
                       <BandBadge band={t.risk_band} label={t.kind === 'kyc_review' ? 'identity risk' : 'risk'} />
-                      {!t.kyc_note && !t.risk_band && <span className="small muted">Evidence summary</span>}
+                      {!t.kyc_note && !t.risk_band && !t.claim_suggestion && <span className="small muted">Evidence summary</span>}
                     </div>
                   </td>
                   <td>{t.priority === 'HIGH' ? <Badge tone="danger">High</Badge> : <span className="small muted">Normal</span>}</td>

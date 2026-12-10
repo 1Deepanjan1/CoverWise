@@ -1,8 +1,8 @@
 """The CoverWise multi-agent graph (LangGraph).
 
-    START -> supervisor -(kind)-> kyc_agent --------------------------> assemble -> human_review -> record_outcome
-                      \\--------> claim_agent -(hand-off)-> fraud_agent -/        (interrupt: a person decides)
-                      \\--------> fraud_agent --------------------------/
+    START -> supervisor -(kind)-> kyc_agent ----------------------------> assemble -> human_review -> record_outcome
+                      \\--------> claim_agent [nests fraud_agent] -------/        (interrupt: a person decides)
+                      \\--------> fraud_agent ----------------------------/
                       \\--------> support_agent -> END          (customer-facing; no decision to review)
                       \\--------> END   (refused: wrong role, unknown kind, wrong subject)
     A case whose subject does not exist ends at subject_missing, without a review task.
@@ -14,6 +14,11 @@ run's budget is used up. The fraud_agent adds its own routing after the loop:
 (the score comes from claims-service's deterministic rules; explain never adds facts; escalate is advisory).
 The kyc_agent does the same with customer-service's KYC assessment:
     plan <-> act -> assess -(pending/manual?)-> finish | -(duplicate identity?)-> identity_risk -> explain -> finish
+The claim_agent (P3) works with claims-service's claim assessment and the policy wording (RAG), and calls the Fraud
+agent as a nested subgraph (collaboration through LangGraph, not chat):
+    plan <-> act -> assess -(pending/unavailable?)-> explain -> finish
+                          -(no cover wording?)-> coverage_missing -> fraud_agent -> quality_gate -> explain -> finish
+                          -(otherwise)-------------------------> fraud_agent -> quality_gate -> explain -> finish
 All agents read and write the same shared state (state.CaseState). Checkpoints are written
 after every step, so a run that stops at human_review survives restarts and resumes where it left off.
 """
@@ -33,7 +38,7 @@ from sqlalchemy import select
 
 from coverwise_common.text import clean_text
 
-from . import agents, fraud, kyc, tools
+from . import agents, claim, fraud, kyc, tools
 from .checkpoint import get_checkpointer
 from .database import database
 from .models import AgentStep, ReviewTask
@@ -331,19 +336,87 @@ def build_kyc_agent():
     return graph.compile(name=KYC)
 
 
+# ---------------------------------------------------------------- Claim Assessment Agent (P3)
+def claim_assess(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Reads the deterministic assessment and the cited wording into the shared state and routes on it (no LLM)."""
+    result = claim.assess(state)
+    status = result["status"]
+    if status == "DOCUMENTS_PENDING":
+        update = _route("explain", "document checks still running: no suggestion yet, prepare again later", CLAIM)
+    elif status == "UNAVAILABLE":
+        update = _route(
+            "explain", f"assessment unavailable ({result.get('error') or 'no result'}): manual review", CLAIM
+        )
+    elif not result["coverage"]["cover_cited"]:
+        update = _route("coverage_missing", "no policy wording confirms the cover", CLAIM)
+    else:
+        update = _route(FRAUD, "hand-off: screen the claim for fraud signals before the quality gate", CLAIM)
+    found = claim.findings(result) if status != "UNAVAILABLE" else []
+    return {"claim": result, "findings": found, **update}
+
+
+def after_claim_assess(state: CaseState) -> str:
+    current = state.get("claim") or {}
+    if current.get("status") != "ASSESSED":
+        return "explain"
+    return FRAUD if current["coverage"]["cover_cited"] else "coverage_missing"
+
+
+def claim_coverage_missing(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """The coverage-evidence-missing path: recorded, then the fraud screen still runs."""
+    return {
+        "claim": claim.coverage_missing(state["claim"]),
+        **_route(FRAUD, "hand-off: screen the claim for fraud signals (cover not confirmed)", CLAIM),
+    }
+
+
+def claim_quality_gate(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    """Code-only gate after the Fraud agent: it can lower the suggestion, never raise it."""
+    gated = claim.quality_gate(state["claim"], state.get("fraud"))
+    rules = [g["rule"] for g in gated.get("quality_gate") or []]
+    reason = f"lowered to NEEDS_INFORMATION ({', '.join(rules)})" if rules else f"{gated.get('suggestion')} kept"
+    return {"claim": gated, **_route("explain", reason, CLAIM)}
+
+
+def claim_explain(state: CaseState, runtime: Runtime[AgentContext]) -> dict:
+    current = state["claim"]
+    return {
+        "claim": {**current, "explanation": claim.explain(current)},
+        **_route("finish", "assessment explained", CLAIM),
+    }
+
+
 def _finish_claim(state: CaseState) -> dict:
-    found = agents.evidence(state, "claim_review_bundle") is not None
-    route = (
-        {
-            "id": new_id(),
-            "from": CLAIM,
-            "to": FRAUD,
-            "reason": "hand-off: screen the claim for fraud signals before the draft",
-        }
-        if found
-        else {"id": new_id(), "from": CLAIM, "to": "assemble", "reason": "claim evidence unavailable"}
-    )
+    route = {"id": new_id(), "from": CLAIM, "to": "assemble", "reason": "claim assessment complete; back to the case"}
     return {"findings": agents.claim_findings(state), "route": route, "trace": [route]}
+
+
+def build_claim_agent():
+    """plan <-> act (evidence + wording) -> assess -(pending/unavailable?)-> explain -> finish
+    -(no cover wording?)-> coverage_missing -> fraud_agent (nested subgraph) -> quality_gate -> explain -> finish
+    -(otherwise)-> fraud_agent (nested subgraph) -> quality_gate -> explain -> finish"""
+    plan_node, act_node, after_plan = _loop_nodes(CLAIM, "assess")
+    graph = StateGraph(CaseState, context_schema=AgentContext)
+    graph.add_node("plan", audited("plan", CLAIM)(plan_node))
+    graph.add_node("act", audited("act", CLAIM)(act_node))
+    graph.add_node("assess", audited("assess", CLAIM)(claim_assess))
+    graph.add_node("coverage_missing", audited("coverage_missing", CLAIM)(claim_coverage_missing))
+    graph.add_node(FRAUD, build_fraud_agent())  # collaboration: the Fraud agent's own compiled subgraph
+    graph.add_node("quality_gate", audited("quality_gate", CLAIM)(claim_quality_gate))
+    graph.add_node("explain", audited("explain", CLAIM)(claim_explain))
+    graph.add_node("finish", audited("finish", CLAIM)(_finish_node(CLAIM, _finish_claim)))
+    graph.add_edge(START, "plan")
+    graph.add_conditional_edges("plan", after_plan, {"act": "act", "assess": "assess"})
+    graph.add_edge("act", "plan")
+    graph.add_conditional_edges(
+        "assess", after_claim_assess, {FRAUD: FRAUD, "coverage_missing": "coverage_missing", "explain": "explain"}
+    )
+    graph.add_edge("coverage_missing", FRAUD)
+    graph.add_edge(FRAUD, "quality_gate")
+    graph.add_edge("quality_gate", "explain")
+    graph.add_edge("explain", "finish")
+    graph.add_edge("finish", END)
+    return graph.compile(name=CLAIM)
 
 
 def _finish_fraud(state: CaseState) -> dict:
@@ -353,10 +426,6 @@ def _finish_fraud(state: CaseState) -> dict:
 
 def _finish_support(state: CaseState) -> dict:
     return {"reply": agents.support_reply(state)}
-
-
-def after_claim(state: CaseState) -> str:
-    return FRAUD if state["route"]["to"] == FRAUD else "assemble"
 
 
 def after_agent(state: CaseState) -> str:
@@ -477,7 +546,7 @@ def build_graph(checkpointer=None):
     graph = StateGraph(CaseState, context_schema=AgentContext)
     graph.add_node("supervisor", audited("supervisor")(supervisor))
     graph.add_node(KYC, build_kyc_agent())
-    graph.add_node(CLAIM, build_agent(CLAIM, _finish_claim))
+    graph.add_node(CLAIM, build_claim_agent())
     graph.add_node(FRAUD, build_fraud_agent())
     graph.add_node(SUPPORT, build_agent(SUPPORT, _finish_support))
     graph.add_node("assemble", audited("assemble")(assemble))
@@ -490,11 +559,7 @@ def build_graph(checkpointer=None):
         "supervisor", after_supervisor, {KYC: KYC, CLAIM: CLAIM, FRAUD: FRAUD, SUPPORT: SUPPORT, "end": END}
     )
     graph.add_conditional_edges(KYC, after_agent, {"assemble": "assemble", "subject_missing": "subject_missing"})
-    graph.add_conditional_edges(
-        CLAIM,
-        lambda s: "subject_missing" if after_agent(s) == "subject_missing" else after_claim(s),
-        {FRAUD: FRAUD, "assemble": "assemble", "subject_missing": "subject_missing"},
-    )
+    graph.add_conditional_edges(CLAIM, after_agent, {"assemble": "assemble", "subject_missing": "subject_missing"})
     graph.add_conditional_edges(FRAUD, after_agent, {"assemble": "assemble", "subject_missing": "subject_missing"})
     graph.add_edge(SUPPORT, END)
     graph.add_edge("subject_missing", END)

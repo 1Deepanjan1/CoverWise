@@ -1,9 +1,9 @@
 """The four CoverWise agents: what each one plans (tool calls) and what it contributes to the shared state.
 
 Every agent runs a plan -> tool call -> observe loop over its allow-listed, read-only tools and writes cited evidence
-to the shared state. P1 adds the Fraud agent's deterministic score, explanation and escalation (app/fraud.py); the KYC
-note (P2), claim recommendation (P3) and support answers (P4) follow, and until then those drafts are evidence
-summaries and say so. Nothing here can change a claim, a KYC record, a policy or a payment.
+to the shared state. P1 adds the Fraud agent's deterministic score, explanation and escalation (app/fraud.py), P2 the
+KYC note (app/kyc.py) and P3 the claim assessment (app/claim.py); support answers (P4) follow. Nothing here can change
+a claim, a KYC record, a policy or a payment.
 
 Planners are deterministic (no LLM): with AI_PROVIDER=fake, and later as the guard rail around a model-driven planner,
 each step is (tool, arguments derived from evidence, reason). Arguments come only from the case subject and
@@ -14,11 +14,16 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import tools
 from .state import CaseKind, ToolCall, new_id
 from .tools import CLAIM, FRAUD, KYC, SUPPORT
 
 ADVISORY_NOTE = "AI suggestion for a person to review. It does not approve, reject or verify anything."
-P0_NOTE = "Claim recommendations arrive in a later phase; this draft summarises the cited evidence."
+P0_NOTE = "This draft summarises the cited evidence."
+CLAIM_NOTE = (
+    "The claim assessment is advisory: the agent never approves, rejects or pays a claim, and every coverage "
+    "statement cites the policy record, the stored checks or the policy wording."
+)
 KYC_NOTE = "The KYC note is advisory: the agent never verifies or rejects KYC; customers never see it."
 FRAUD_NOTE = "Fraud indicators are advisory: they never approve, reject or delay a claim and customers never see them."
 
@@ -50,6 +55,7 @@ class Step:
     tool: str
     args: Callable[[dict], dict | None]  # None = not resolvable yet (needs other evidence first)
     reason: str
+    keyed: bool = False  # the same tool runs once per evidence key (e.g. one wording search per topic)
 
 
 def _subject_id(state: dict) -> int:
@@ -80,6 +86,11 @@ PLAYBOOKS: dict[str, list[Step]] = {
             "Read the claim, timeline and document checks",
         ),
         Step(
+            "claim_assessment",
+            lambda s: {"claim_id": _subject_id(s)},
+            "Get the deterministic claim assessment (policy validity, eligibility, exclusions, amounts, evidence)",
+        ),
+        Step(
             "policy_details",
             lambda s: _needs(_claim(s).get("policy_id"), policy_id=_claim(s).get("policy_id")),
             "Read the policy's coverage facts",
@@ -88,16 +99,6 @@ PLAYBOOKS: dict[str, list[Step]] = {
             "customer_kyc_status",
             lambda s: _needs(_claim(s).get("user_id"), user_id=_claim(s).get("user_id")),
             "Check the customer's KYC status",
-        ),
-        Step(
-            "policy_wording_search",
-            lambda s: _needs(
-                evidence(s, "policy_details"),
-                query=f"{_claim(s).get('claim_type', 'claim')} waiting period exclusions limits",
-                plan_id=(evidence(s, "policy_details") or {}).get("plan_id"),
-                category=(evidence(s, "policy_details") or {}).get("category"),
-            ),
-            "Find the policy wording on waiting periods, exclusions and limits",
         ),
     ],
     FRAUD: [
@@ -111,15 +112,53 @@ PLAYBOOKS: dict[str, list[Step]] = {
 }
 
 
+def wording_steps(state: dict) -> list[Step]:
+    """One policy-wording search per topic the claim assessment asks to confirm (waiting periods, exclusions, ...).
+    Needs the policy (plan id, category) and the assessment first."""
+    policy, assessment = evidence(state, "policy_details"), evidence(state, "claim_assessment")
+    if not isinstance(policy, dict) or not isinstance(assessment, dict) or not policy.get("plan_id"):
+        return []
+    steps = []
+    for topic in assessment.get("wording_topics") or []:
+        if not isinstance(topic, dict) or topic.get("topic") not in tools.WORDING_TOPICS:
+            continue
+        args = {
+            "query": str(topic.get("query") or topic["topic"])[:300],
+            "plan_id": policy["plan_id"],
+            "category": policy.get("category"),
+            "topic": topic["topic"],
+        }
+        steps.append(
+            Step(
+                "policy_wording_search",
+                lambda s, a=args: a,
+                f"Find the policy wording on {topic['topic'].replace('_', ' ')}",
+                keyed=True,
+            )
+        )
+    return steps
+
+
+def _done(state: dict, agent: str, step: Step, args: dict) -> bool:
+    if not step.keyed:
+        return attempted(state, agent, step.tool)
+    key = tools.key_for(step.tool, args)
+    tried = any(r.get("agent") == agent and r.get("call_key") == key for r in state.get("tool_results") or [])
+    return tried or key in (state.get("evidence") or {})
+
+
 def plan(agent: str, state: dict) -> list[dict]:
     """Next tool calls for `agent`: every step not yet done whose arguments can be resolved now. [] = finished."""
-    steps = support_steps(state) if agent == SUPPORT else PLAYBOOKS[agent]
+    if agent == SUPPORT:
+        steps = support_steps(state)
+    else:
+        steps = PLAYBOOKS[agent] + (wording_steps(state) if agent == CLAIM else [])
     calls = []
     for step in steps:
-        if attempted(state, agent, step.tool):
+        if not step.keyed and attempted(state, agent, step.tool):
             continue
         args = step.args(state)
-        if args is None:
+        if args is None or _done(state, agent, step, args):
             continue
         calls.append(ToolCall(id=new_id(), agent=agent, tool=step.tool, args=args, reason=step.reason))
     return [c.model_dump() for c in calls]
@@ -295,15 +334,9 @@ def draft(state: dict) -> dict:
                     "evidence": evidence_key(state, "policy_details"),
                 }
             )
-        wording = evidence(state, "policy_wording_search")
-        if isinstance(wording, list):
-            points.append(
-                {
-                    "text": f"{len(wording)} policy wording passage(s) found for waiting periods, exclusions "
-                    "and limits.",
-                    "evidence": evidence_key(state, "policy_wording_search"),
-                }
-            )
+    claim = state.get("claim") or {}
+    if kind == CaseKind.CLAIM_REVIEW:
+        points[:0] = claim_points(claim)  # the assessment first, then the evidence summary
     kyc = state.get("kyc") or {}
     if kind == CaseKind.KYC_REVIEW and kyc.get("status") == "ASSESSED":
         points.append(
@@ -380,11 +413,83 @@ def draft(state: dict) -> dict:
         }
         if kyc
         else None,
-        "priority": "HIGH" if "HIGH" in (fraud.get("priority"), kyc.get("priority")) else "NORMAL",
-        "next_steps": list(fraud.get("recommended_actions") or []) + list(kyc.get("recommended_actions") or []),
+        "claim": {
+            "status": claim.get("status"),
+            "suggestion": claim.get("suggestion"),
+            "rules_suggestion": claim.get("rules_suggestion"),
+            "payable_range": claim.get("payable_range"),
+            "missing_evidence": claim.get("missing_evidence") or [],
+            "inconsistencies": claim.get("inconsistencies") or [],
+            "citations": len(claim.get("citations") or []),
+            "quality_gate": [g["rule"] for g in claim.get("quality_gate") or []],
+        }
+        if claim
+        else None,
+        "priority": "HIGH"
+        if "HIGH" in (fraud.get("priority"), kyc.get("priority"), claim.get("priority"))
+        else "NORMAL",
+        "next_steps": list(
+            dict.fromkeys(
+                list(claim.get("recommended_actions") or [])
+                + list(fraud.get("recommended_actions") or [])
+                + list(kyc.get("recommended_actions") or [])
+            )
+        ),
         "unavailable": failed,
-        "notes": [ADVISORY_NOTE] + ([FRAUD_NOTE] if fraud else []) + ([KYC_NOTE] if kyc else []) + [P0_NOTE],
+        "notes": [ADVISORY_NOTE]
+        + ([CLAIM_NOTE] if claim else [])
+        + ([FRAUD_NOTE] if fraud else [])
+        + ([KYC_NOTE] if kyc else [])
+        + ([] if claim or kyc else [P0_NOTE]),
     }
+
+
+SUGGESTION_WORDS = {
+    "LIKELY_PAYABLE": "looks payable",
+    "NEEDS_INFORMATION": "needs more information",
+    "LIKELY_NOT_PAYABLE": "looks not payable",
+}
+
+
+def claim_points(claim: dict) -> list[dict]:
+    """Draft points of the claim assessment. Each cites the assessment and, where it has one, the policy wording."""
+    key = claim.get("evidence")
+    status = claim.get("status")
+    if status in ("DOCUMENTS_PENDING", "UNAVAILABLE"):
+        return [{"text": (claim.get("recommended_actions") or ["Review the claim manually."])[0], "evidence": key}]
+    if status != "ASSESSED":
+        return []
+    rng = claim.get("payable_range") or {}
+    low, high = rng.get("low"), rng.get("high")
+    amount = _money(high) if low == high else f"{_money(low)} to {_money(high)}"
+    points = [
+        {
+            "text": f"AI claim assessment (advisory): {SUGGESTION_WORDS[claim['suggestion']]}; if admissible, "
+            f"payable {amount}.",
+            "evidence": key,
+        }
+    ]
+    for r in claim.get("reasons") or []:
+        if r.get("effect") == "info":
+            continue
+        cite = (r.get("citations") or [None])[0]
+        points.append(
+            {"text": f"{r['code']}: {r['reason']}", "evidence": key, "citation": cite["ref"] if cite else None}
+        )
+    for g in claim.get("quality_gate") or []:
+        points.append({"text": f"Quality gate: {g['reason']}", "evidence": key})
+    if claim.get("missing_evidence"):
+        points.append({"text": "Missing evidence: " + ", ".join(claim["missing_evidence"]) + ".", "evidence": key})
+    cover = next((c for c in claim.get("citations") or [] if c.get("topic") == "cover"), None)
+    if cover:
+        points.append(
+            {
+                "text": f"Cover confirmed in the policy wording: {cover['title']}, {cover['section']}.",
+                "evidence": key,
+                "citation": cover["ref"],
+            }
+        )
+    return points
 
 
 def kyc_band_text(kyc: dict) -> str:

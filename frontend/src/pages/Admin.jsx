@@ -12,7 +12,7 @@ import { AsyncView, Button, Card, EmptyState, ErrorMessage } from '../components
 import { useAdminKyc } from '../hooks/useAdminKyc.js';
 import { useAsync } from '../hooks/useAsync.js';
 import { useClaimDocuments } from '../hooks/useClaimDocuments.js';
-import { useFraudCheck, useKycNote } from '../hooks/useAgentCase.js';
+import { useClaimAssessment, useFraudCheck, useKycNote } from '../hooks/useAgentCase.js';
 import { useAiReview } from '../hooks/useAiReview.js';
 import { aiFeaturesEnabled } from '../utils/features.js';
 import { formatCurrency } from '../utils/format.js';
@@ -79,6 +79,7 @@ export default function Admin() {
   const [reviewing, setReviewing] = useState(null);
   const reviewDocs = useClaimDocuments(reviewing?.id);
   const fraudCheck = useFraudCheck(reviewing?.id, { enabled: aiFeaturesEnabled() });
+  const claimAssessment = useClaimAssessment(reviewing?.id, { enabled: aiFeaturesEnabled() });
   const [busyId, setBusyId] = useState(null);
   const [actionError, setActionError] = useState(null);
 
@@ -282,7 +283,7 @@ export default function Admin() {
       {editing && <PlanEditor plan={editing === 'new' ? null : editing} providers={providers.data || []} onSave={savePlan} onClose={() => setEditing(null)} />}
       {kyc.selectedId && <KycReview state={kyc.detail} actions={kyc.actions} onClose={kyc.close} kycNote={aiFeaturesEnabled() ? kycNote : undefined} />}
       {ai.selected && <AiReviewDetail task={ai.selected} detail={ai.detail} onClose={ai.close} onDismiss={ai.closeDialog} />}
-      {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} documents={reviewDocs} documentActions={documentActions} fraudCheck={aiFeaturesEnabled() ? fraudCheck : undefined} />}
+      {reviewing && <ClaimReview key={`${reviewing.id}-${reviewing.status}`} claim={reviewing} onReview={review} onClose={() => setReviewing(null)} documents={reviewDocs} documentActions={documentActions} fraudCheck={aiFeaturesEnabled() ? fraudCheck : undefined} claimAssessment={aiFeaturesEnabled() ? claimAssessment : undefined} />}
     </div>
   );
 }

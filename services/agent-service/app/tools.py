@@ -84,10 +84,14 @@ class SubmissionArgs(_Args):
     submission_id: int = Field(gt=0)
 
 
+WORDING_TOPICS = ("cover", "exclusions", "waiting_periods", "limits", "claims")
+
+
 class WordingSearchArgs(_Args):
     query: str = Field(min_length=3, max_length=300)
     plan_id: int | None = Field(default=None, gt=0)
     category: Literal["health", "life", "motor", "travel"] | None = None
+    topic: Literal["cover", "exclusions", "waiting_periods", "limits", "claims"] | None = None  # one search per topic
 
 
 # ---------------------------------------------------------------- data minimisation (what reaches agent state)
@@ -125,6 +129,9 @@ def _wording(hits: Any) -> list[dict]:
             "document_id": h.get("document_id"),
             "title": h.get("title"),
             "section": h.get("section"),
+            "section_type": h.get("section_type"),
+            "page_from": h.get("page_from"),
+            "page_to": h.get("page_to"),
             "score": h.get("score"),
             "content": (h.get("content") or "")[:800],
             "untrusted": True,
@@ -161,9 +168,12 @@ class Tool:
     bound_args: tuple[str, ...] = ()  # arguments that must belong to the case
     project: Callable[[Any], Any] = field(default=lambda data: data)
     body: Callable[[_Args], dict] | None = None
+    key_args: tuple[str, ...] = ()  # text arguments that also tell evidence items apart (e.g. the wording topic)
 
     def evidence_key(self, args: _Args) -> str:
-        values = [str(v) for v in args.model_dump().values() if isinstance(v, int) and not isinstance(v, bool)]
+        dumped = args.model_dump()
+        values = [str(v) for v in dumped.values() if isinstance(v, int) and not isinstance(v, bool)]
+        values += [str(dumped[k]) for k in self.key_args if dumped.get(k)]
         return ":".join([self.name, *values])
 
     def spec(self) -> dict:
@@ -265,6 +275,18 @@ REGISTRY = ToolRegistry(
             bound_args=("claim_id",),
         ),
         Tool(
+            "claim_assessment",
+            "Deterministic, advisory assessment of one claim from stored checks, the policy record and the plan terms: "
+            "policy validity, eligibility, possible exclusions, amounts with the payable-range arithmetic, missing "
+            "evidence, inconsistencies and the policy-wording topics to confirm. No names, no document text.",
+            frozenset({CLAIM}),
+            "admin",
+            "claims",
+            "/internal/claims/{claim_id}/assessment",
+            ClaimArgs,
+            bound_args=("claim_id",),
+        ),
+        Tool(
             "fraud_signals",
             "Deterministic, advisory fraud-risk score for a claim: band, points per signal, reasons, evidence and "
             "suggested checks. Computed by claims-service rules; never shown to customers.",
@@ -305,6 +327,7 @@ REGISTRY = ToolRegistry(
                 "category": a.category,
                 "top_n": 4,
             },
+            key_args=("topic",),
         ),
         Tool(
             "my_claims",
@@ -446,6 +469,8 @@ def execute(call: ToolCall, state: dict, user_token: str | None = None, request_
     """Run one tool call. Returns (ToolResult, evidence {key: EvidenceItem} or {}). Never raises."""
     start = time.monotonic()
 
+    call_key = None
+
     def result(ok: bool, error: str | None = None, key: str | None = None) -> dict:
         return ToolResult(
             call_id=call.id,
@@ -454,6 +479,7 @@ def execute(call: ToolCall, state: dict, user_token: str | None = None, request_
             ok=ok,
             error=error,
             evidence_key=key,
+            call_key=call_key,
             duration_ms=int((time.monotonic() - start) * 1000),
         ).model_dump()
 
@@ -462,6 +488,7 @@ def execute(call: ToolCall, state: dict, user_token: str | None = None, request_
     except ToolDenied as denied:
         logger.warning("tool_denied", extra={"tool": call.tool, "agent": call.agent, "code": denied.code})
         return result(False, denied.code), {}
+    call_key = tool.evidence_key(args)
     path = tool.path.format(**args.model_dump())
     try:
         data = transport(
@@ -483,3 +510,12 @@ def execute(call: ToolCall, state: dict, user_token: str | None = None, request_
     key = tool.evidence_key(args)
     item = EvidenceItem(source=tool.name, ref=key, fetched_at=time.time(), data=tool.project(data))
     return result(True, key=key), {key: item.model_dump()}
+
+
+def key_for(tool_name: str, args: dict) -> str | None:
+    """The evidence key a call would produce, or None if the arguments are not valid for the tool."""
+    tool = REGISTRY.get(tool_name)
+    try:
+        return tool.evidence_key(tool.args_model.model_validate(args)) if tool else None
+    except ValidationError:
+        return None

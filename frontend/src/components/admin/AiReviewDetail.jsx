@@ -3,6 +3,7 @@ import StatusBadge from '../StatusBadge.jsx';
 import { AsyncView, Badge, Button, ErrorMessage, FormField, Modal } from '../ui.jsx';
 import { KIND_LABELS, subjectLabel } from '../../utils/agents.js';
 import { AiBadge, BandBadge, NextSteps, NoteBadge } from './agentUi.jsx';
+import ClaimAssessmentDetails from './ClaimAssessmentDetails.jsx';
 
 const DECIDE_WHERE = {
   kyc_review: 'Decide on the KYC tab first (Verify or Reject).',
@@ -43,6 +44,11 @@ function Assessment({ state }) {
       <NextSteps steps={draft?.next_steps} />
     </Section>
   );
+}
+
+function ClaimSection({ claim }) {
+  if (!claim) return null;
+  return <Section title="Claim assessment"><ClaimAssessmentDetails claim={claim} /></Section>;
 }
 
 function Findings({ findings }) {
@@ -147,6 +153,7 @@ export default function AiReviewDetail({ task, detail, onClose, onDismiss }) {
           {(run) => (
             <>
               <Assessment state={run.state || {}} />
+              <ClaimSection claim={run.state?.claim} />
               <Findings findings={run.state?.findings} />
               <Evidence results={run.state?.tool_results} trace={run.state?.trace} />
               <Outcome task={task} run={run} onClose={onClose} />

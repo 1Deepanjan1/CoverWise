@@ -195,6 +195,7 @@ def review_tasks(
             "observed_outcome": t.observed_outcome,
             "risk_band": _risk_band(t),
             "kyc_note": _section(t, "kyc").get("note"),
+            "claim_suggestion": _section(t, "claim").get("suggestion"),
             "priority": (t.advisory or {}).get("priority") or "NORMAL",
             "created_at": t.created_at.isoformat() if t.created_at else None,
         }

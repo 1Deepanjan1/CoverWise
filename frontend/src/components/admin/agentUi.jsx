@@ -1,5 +1,5 @@
 /* Small pieces shared by the advisory agent panels (fraud check, KYC note, AI review). Presentational only. */
-import { BAND_LABELS, BAND_TONES, NOTE_LABELS, NOTE_TONES } from '../../utils/agents.js';
+import { BAND_LABELS, BAND_TONES, NOTE_LABELS, NOTE_TONES, SUGGESTION_LABELS, SUGGESTION_TONES } from '../../utils/agents.js';
 import { Badge } from '../ui.jsx';
 
 export function AiBadge() {
@@ -15,6 +15,11 @@ export function BandBadge({ band, label = 'risk' }) {
 export function NoteBadge({ note }) {
   if (!note) return null;
   return <Badge tone={NOTE_TONES[note] || 'neutral'}>{NOTE_LABELS[note] || note}</Badge>;
+}
+
+export function SuggestionBadge({ suggestion }) {
+  if (!suggestion) return null;
+  return <Badge tone={SUGGESTION_TONES[suggestion] || 'neutral'}>{SUGGESTION_LABELS[suggestion] || suggestion}</Badge>;
 }
 
 /** Evidence references ({type, ref, detail}): ids and codes only, never document contents. */

@@ -88,3 +88,6 @@ export const useFraudCheck = (claimId, options) => useAgentCase('fraud_screen', 
 
 /** Advisory AI KYC note for one submission (P2). */
 export const useKycNote = (submissionId, options) => useAgentCase('kyc_review', submissionId, options);
+
+/** Advisory claim assessment for one claim (P3): rules, cited policy wording and the fraud screen. */
+export const useClaimAssessment = (claimId, options) => useAgentCase('claim_review', claimId, options);

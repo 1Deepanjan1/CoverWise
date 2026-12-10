@@ -32,27 +32,34 @@ def test_claim_review_collaborates_with_the_fraud_agent_and_waits_for_a_person(c
     # conditional routing and the hand-off between agents
     assert [t["reason"] for t in state["trace"]] == [
         "claim_review cases go to the claim_agent",
-        "hand-off: screen the claim for fraud signals before the draft",
-        "band HIGH (score 85): explain the signals",  # fraud subgraph: conditional routing on the band
+        "hand-off: screen the claim for fraud signals before the quality gate",  # claim agent: cover is cited
+        "band HIGH (score 85): explain the signals",  # nested fraud subgraph: conditional routing on the band
         "HIGH band: flag for priority human review",
         "priority review requested (advisory)",
         "fraud screen complete; back to the case",
+        "NEEDS_INFORMATION kept",  # claim agent's quality gate, after the fraud agent
+        "assessment explained",
+        "claim assessment complete; back to the case",
     ]
-    assert state["completed_agents"] == ["claim_agent", "fraud_agent"]
+    assert state["completed_agents"] == ["fraud_agent", "claim_agent"]  # the fraud agent runs inside the claim agent
     # tool calling: planned in rounds, each round using evidence from the previous one
     planned = [[c["tool"] for c in s["detail"]["planned"]] for s in run["steps"] if s["detail"].get("planned")]
     assert planned == [
-        ["claim_review_bundle"],
+        ["claim_review_bundle", "claim_assessment"],
         ["policy_details", "customer_kyc_status"],
-        ["policy_wording_search"],
+        ["policy_wording_search"] * 4,  # one search per wording topic the assessment asks to confirm
         ["fraud_signals"],  # the fraud agent's own round: the bundle is already in the shared state
     ]
     assert sorted(state["evidence"]) == [
+        "claim_assessment:11",
         "claim_review_bundle:11",
         "customer_kyc_status:5",
         "fraud_signals:11",
         "policy_details:21",
-        "policy_wording_search:3",
+        "policy_wording_search:3:claims",
+        "policy_wording_search:3:cover",
+        "policy_wording_search:3:exclusions",
+        "policy_wording_search:3:waiting_periods",
     ]
     # shared state: the fraud agent reused the claim agent's evidence instead of fetching it again
     assert sum(1 for c in services.calls if c[2] == "/internal/claims/11/review-bundle") == 1
@@ -67,7 +74,11 @@ def test_claim_review_collaborates_with_the_fraud_agent_and_waits_for_a_person(c
     assert all(p["evidence"] in state["evidence"] for p in draft["points"])
     assert {f["code"] for f in state["findings"]} == {
         "BILLED_LESS", "CLAIM_SUMMARY", "DUPLICATE_INVOICE_OTHER_CUSTOMER", "CLAIM_EXCEEDS_BILLED",
+        "MISSING_REQUIRED_DOCUMENT",
     }  # fmt: skip
+    claim = state["claim"]
+    assert (claim["suggestion"], claim["fraud_band"], claim["priority"]) == ("NEEDS_INFORMATION", "HIGH", "HIGH")
+    assert draft["claim"]["suggestion"] == "NEEDS_INFORMATION" and draft["claim"]["citations"] == 4
     # no duplicated list items after the subgraph hand-offs
     assert len({r["call_id"] for r in state["tool_results"]}) == len(state["tool_results"])
     assert nodes(run)[-1] == ("", "human_review", "waiting")

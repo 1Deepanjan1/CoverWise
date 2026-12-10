@@ -1,0 +1,322 @@
+{
+ "about": "Policy wording sections for the claim evaluation, generated from scripts/knowledge/generate_policy_documents.py (the same text as the published fictional policy-wording PDFs). The evaluation's retrieval returns sections by keyword overlap; live RAG retrieval is covered by the live tests.",
+ "plans": {
+  "aster-care-plus": {
+   "title": "Aster Care Plus Policy Wording",
+   "sections": [
+    {
+     "chunk_id": 9001,
+     "section": "1. About this policy",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Aster Care Plus is a health insurance policy issued by Aster Health Assurance. Comprehensive individual & family floater health cover. The base sum insured is Rs. 5 lakh per policy year. Entry age is 18 to 65 years."
+    },
+    {
+     "chunk_id": 9002,
+     "section": "2. Definitions",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Hospitalisation means admission to a hospital for at least 24 consecutive hours.; Pre-existing disease means any condition diagnosed within 48 months before the policy start date.; Cashless facility means the insurer settles the bill directly with a network hospital."
+    },
+    {
+     "chunk_id": 9003,
+     "section": "3. What is covered",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Cashless at 9,500+ hospitals; No room-rent capping; Free annual health check-up; Restore benefit 100%; In-patient hospitalisation expenses up to the sum insured.; Pre-hospitalisation expenses for 30 days and post-hospitalisation expenses for 60 days.; Day-care procedures that need less than 24 hours of admission. Cashless treatment is available at 9500 network hospitals."
+    },
+    {
+     "chunk_id": 9004,
+     "section": "4. Waiting periods",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Initial waiting period: 30 days from the policy start date, except for accidents.; Pre-existing diseases: covered after a waiting period of 2 years.; Specific illnesses such as cataract, hernia and joint replacement: covered after 2 years."
+    },
+    {
+     "chunk_id": 9005,
+     "section": "5. Co-payment and limits",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Co-payment: 0% of each admissible claim.; Ambulance charges are covered up to Rs. 5,000 per hospitalisation."
+    },
+    {
+     "chunk_id": 9006,
+     "section": "6. Exclusions",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "The following are not covered: Cosmetic surgery; Self-inflicted injuries; First 30 days except accidents; Treatment outside India.; Injuries from war, riots or nuclear risks."
+    },
+    {
+     "chunk_id": 9007,
+     "section": "7. How to make a claim",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Cashless: inform the insurer at least 48 hours before a planned admission, or within 24 hours of an emergency admission.; Reimbursement: submit the claim within 30 days of discharge.; Documents: claim form, discharge summary, original bills, prescriptions, investigation reports and ID proof."
+    },
+    {
+     "chunk_id": 9008,
+     "section": "8. Renewal, no claim bonus and cancellation",
+     "page_from": 3,
+     "page_to": 3,
+     "content": "No claim bonus: the sum insured increases by 50% for each claim-free year.; The policy is renewable for life without medical tests, if renewed before the grace period of 30 days ends.; Free-look period: you may cancel within 15 days of receiving the policy for a refund of premium."
+    }
+   ]
+  },
+  "meridian-family-floater": {
+   "title": "Meridian Family Floater Policy Wording",
+   "sections": [
+    {
+     "chunk_id": 9021,
+     "section": "1. About this policy",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Meridian Family Floater is a health insurance policy issued by Meridian Mutual. One sum insured shared by the whole family. The base sum insured is Rs. 10 lakh per policy year. Entry age is 18 to 65 years."
+    },
+    {
+     "chunk_id": 9022,
+     "section": "2. Definitions",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Hospitalisation means admission to a hospital for at least 24 consecutive hours.; Pre-existing disease means any condition diagnosed within 48 months before the policy start date.; Cashless facility means the insurer settles the bill directly with a network hospital."
+    },
+    {
+     "chunk_id": 9023,
+     "section": "3. What is covered",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Covers up to 6 members; Day-care procedures; Ambulance cover ₹5,000; AYUSH treatment; In-patient hospitalisation expenses up to the sum insured.; Pre-hospitalisation expenses for 30 days and post-hospitalisation expenses for 60 days.; Day-care procedures that need less than 24 hours of admission. Cashless treatment is available at 7200 network hospitals."
+    },
+    {
+     "chunk_id": 9024,
+     "section": "4. Waiting periods",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Initial waiting period: 30 days from the policy start date, except for accidents.; Pre-existing diseases: covered after a waiting period of 3 years.; Specific illnesses such as cataract, hernia and joint replacement: covered after 2 years."
+    },
+    {
+     "chunk_id": 9025,
+     "section": "5. Co-payment and limits",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Co-payment: 10% above 60 of each admissible claim.; Ambulance charges are covered up to Rs. 5,000 per hospitalisation."
+    },
+    {
+     "chunk_id": 9026,
+     "section": "6. Exclusions",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "The following are not covered: Dental unless due to accident; Infertility treatment; Treatment outside India.; Injuries from war, riots or nuclear risks."
+    },
+    {
+     "chunk_id": 9027,
+     "section": "7. How to make a claim",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Cashless: inform the insurer at least 48 hours before a planned admission, or within 24 hours of an emergency admission.; Reimbursement: submit the claim within 30 days of discharge.; Documents: claim form, discharge summary, original bills, prescriptions, investigation reports and ID proof."
+    },
+    {
+     "chunk_id": 9028,
+     "section": "8. Renewal, no claim bonus and cancellation",
+     "page_from": 3,
+     "page_to": 3,
+     "content": "No claim bonus: the sum insured increases by 25% for each claim-free year.; The policy is renewable for life without medical tests, if renewed before the grace period of 30 days ends.; Free-look period: you may cancel within 15 days of receiving the policy for a refund of premium."
+    }
+   ]
+  },
+  "kestrel-senior-care": {
+   "title": "Kestrel Senior Care Policy Wording",
+   "sections": [
+    {
+     "chunk_id": 9041,
+     "section": "1. About this policy",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Kestrel Senior Care is a health insurance policy issued by Kestrel General. Health cover designed for senior citizens. The base sum insured is Rs. 5 lakh per policy year. Entry age is 55 to 80 years."
+    },
+    {
+     "chunk_id": 9042,
+     "section": "2. Definitions",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Hospitalisation means admission to a hospital for at least 24 consecutive hours.; Pre-existing disease means any condition diagnosed within 48 months before the policy start date.; Cashless facility means the insurer settles the bill directly with a network hospital."
+    },
+    {
+     "chunk_id": 9043,
+     "section": "3. What is covered",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Entry up to age 75; Domiciliary treatment; Pre-existing covered after 1 year; In-patient hospitalisation expenses up to the sum insured.; Pre-hospitalisation expenses for 30 days and post-hospitalisation expenses for 60 days.; Day-care procedures that need less than 24 hours of admission. Cashless treatment is available at 5800 network hospitals."
+    },
+    {
+     "chunk_id": 9044,
+     "section": "4. Waiting periods",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Initial waiting period: 30 days from the policy start date, except for accidents.; Pre-existing diseases: covered after a waiting period of 1 year.; Specific illnesses such as cataract, hernia and joint replacement: covered after 2 years."
+    },
+    {
+     "chunk_id": 9045,
+     "section": "5. Co-payment and limits",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Co-payment: 20% of each admissible claim.; Ambulance charges are covered up to Rs. 5,000 per hospitalisation."
+    },
+    {
+     "chunk_id": 9046,
+     "section": "6. Exclusions",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "The following are not covered: Hearing aids; Spectacles and contact lenses; Treatment outside India.; Injuries from war, riots or nuclear risks."
+    },
+    {
+     "chunk_id": 9047,
+     "section": "7. How to make a claim",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Cashless: inform the insurer at least 48 hours before a planned admission, or within 24 hours of an emergency admission.; Reimbursement: submit the claim within 30 days of discharge.; Documents: claim form, discharge summary, original bills, prescriptions, investigation reports and ID proof."
+    },
+    {
+     "chunk_id": 9048,
+     "section": "8. Renewal, no claim bonus and cancellation",
+     "page_from": 3,
+     "page_to": 3,
+     "content": "No claim bonus: the sum insured increases by 10% for each claim-free year.; The policy is renewable for life without medical tests, if renewed before the grace period of 30 days ends.; Free-look period: you may cancel within 15 days of receiving the policy for a refund of premium."
+    }
+   ]
+  },
+  "northwind-isecure-term": {
+   "title": "Northwind iSecure Term Policy Wording",
+   "sections": [
+    {
+     "chunk_id": 9061,
+     "section": "1. About this policy",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Northwind iSecure Term is a term life insurance policy issued by Northwind Life. Pure term cover with optional terminal illness benefit. The policy term is 30 years. Entry age is 18 to 60 years."
+    },
+    {
+     "chunk_id": 9062,
+     "section": "2. Sum assured and benefits",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "The sum assured is Rs. 1 crore. It is paid to the nominee if the life insured dies during the policy term. ₹1 Cr cover; Terminal illness payout; Tax benefits as per prevailing law; Special rates for non-smokers"
+    },
+    {
+     "chunk_id": 9063,
+     "section": "3. Payout options",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Payout options: Lump sum / monthly."
+    },
+    {
+     "chunk_id": 9064,
+     "section": "4. Riders",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Available riders: Accidental death, waiver of premium."
+    },
+    {
+     "chunk_id": 9065,
+     "section": "5. Exclusions",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "The following are not covered: Suicide within first 12 months Suicide within 12 months of the policy start date is not covered; 80% of premiums paid are refunded."
+    },
+    {
+     "chunk_id": 9066,
+     "section": "6. How to make a claim",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "The nominee should inform the insurer within 90 days of the death of the life insured.; Documents: claim form, death certificate, policy document, nominee ID proof and bank details.; Claims with complete documents are settled within 7 days."
+    },
+    {
+     "chunk_id": 9067,
+     "section": "7. Premiums, grace period and cancellation",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Premiums can be paid yearly or monthly. The grace period is 30 days for yearly and 15 days for monthly payment.; Free-look period: you may cancel within 30 days of receiving the policy."
+    }
+   ]
+  },
+  "kestrel-drivesafe-comprehensive": {
+   "title": "Kestrel DriveSafe Comprehensive Policy Wording",
+   "sections": [
+    {
+     "chunk_id": 9081,
+     "section": "1. About this policy",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Kestrel DriveSafe Comprehensive is a motor insurance policy issued by Kestrel General. Own damage + third-party cover for private cars. Cover is based on the Insured Declared Value (IDV), Rs. 6 lakh for the reference vehicle."
+    },
+    {
+     "chunk_id": 9082,
+     "section": "2. What is covered",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Zero depreciation add-on; 24x7 roadside assistance; Cashless at 4,500+ garages; Engine protection; Own damage to the vehicle from accident, fire, theft, flood or riots.; Third-party liability: unlimited for death or injury, up to Rs. 7.5 lakh for property damage.; Personal accident cover of Rs. 15 lakh for the owner-driver."
+    },
+    {
+     "chunk_id": 9083,
+     "section": "3. Network garages",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Cashless repairs are available at 4500 network garages."
+    },
+    {
+     "chunk_id": 9084,
+     "section": "4. Deductible and no claim bonus",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "A compulsory deductible of Rs. 1,000 applies to each own-damage claim.; No claim bonus: 20% after one claim-free year, rising to 50% after five claim-free years.; No claim bonus protection add-on: available."
+    },
+    {
+     "chunk_id": 9085,
+     "section": "5. Exclusions",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "The following are not covered: Drunk driving; Driving without valid licence; Consequential damage; Damage while driving under the influence of alcohol or drugs.; Normal wear and tear and mechanical breakdown."
+    },
+    {
+     "chunk_id": 9086,
+     "section": "6. How to make a claim",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Report an accident to the insurer within 24 hours.; For theft, file a police FIR within 24 hours and inform the insurer.; A surveyor inspects the vehicle before repairs. Keep the damaged parts until the survey is done."
+    }
+   ]
+  },
+  "blueharbor-globe-trotter": {
+   "title": "BlueHarbor Globe Trotter Policy Wording",
+   "sections": [
+    {
+     "chunk_id": 9101,
+     "section": "1. About this policy",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "BlueHarbor Globe Trotter is a travel insurance policy issued by BlueHarbor Travel Cover. International travel medical cover per trip (up to 7 days base). Coverage region: Worldwide excl. USA/Canada. Trip type: Single trip."
+    },
+    {
+     "chunk_id": 9102,
+     "section": "2. What is covered",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "Medical cover $50,000; Trip cancellation; Baggage loss; 24x7 global assistance; Emergency medical evacuation and repatriation.; Trip cancellation for illness, death in the family or natural disaster.; Baggage delay of more than 12 hours: Rs. 10,000 for essentials. COVID-19 treatment: covered."
+    },
+    {
+     "chunk_id": 9103,
+     "section": "3. Exclusions",
+     "page_from": 1,
+     "page_to": 1,
+     "content": "The following are not covered: Adventure sports; Pre-existing conditions; Travel to countries under a government travel advisory.; Losses from unattended baggage."
+    },
+    {
+     "chunk_id": 9104,
+     "section": "4. How to make a claim",
+     "page_from": 2,
+     "page_to": 2,
+     "content": "Call the 24x7 assistance helpline before any planned treatment abroad.; Submit a travel claim within 30 days of returning to India.; Documents: claim form, passport and visa pages, tickets, medical reports and bills, or the airline's property irregularity report for baggage."
+    }
+   ]
+  }
+ }
+}

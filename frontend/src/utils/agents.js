@@ -8,6 +8,19 @@ export const NOTE_LABELS = {
   NEEDS_ATTENTION: 'Needs attention',
   LIKELY_INVALID: 'Likely invalid',
 };
+// P3 claim assessment: an advisory suggestion only, never a decision.
+export const SUGGESTION_TONES = { LIKELY_PAYABLE: 'success', NEEDS_INFORMATION: 'warning', LIKELY_NOT_PAYABLE: 'danger' };
+export const SUGGESTION_LABELS = {
+  LIKELY_PAYABLE: 'Likely payable',
+  NEEDS_INFORMATION: 'Needs information',
+  LIKELY_NOT_PAYABLE: 'Likely not payable',
+};
+export const GATE_LABELS = {
+  FRAUD_REVIEW_REQUIRED: 'Fraud screen HIGH',
+  FRAUD_SCREEN_UNAVAILABLE: 'Fraud screen unavailable',
+  COVERAGE_EVIDENCE_MISSING: 'Cover wording not found',
+  HARD_RULE_NOT_IN_WORDING: 'Rule not confirmed in the wording',
+};
 export const KIND_LABELS = { kyc_review: 'KYC review', claim_review: 'Claim review', fraud_screen: 'Fraud screen' };
 export const OPEN_RUN = ['RUNNING', 'WAITING_REVIEW'];
 export const REVIEW_KINDS = [['', 'All kinds'], ['kyc_review', 'KYC review'], ['claim_review', 'Claim review'], ['fraud_screen', 'Fraud screen']];

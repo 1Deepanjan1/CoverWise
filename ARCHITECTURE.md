@@ -600,7 +600,8 @@ START → supervisor ─(case kind)→ kyc_agent ──────────�
 | `claim_review_bundle` | Claim, Fraud | admin | claims `GET /internal/claims/{id}/review-bundle` |
 | `fraud_signals` (P1) | Fraud only | admin | claims `GET /internal/claims/{id}/fraud-signals` (deterministic score, signals, evidence) |
 | `policy_details` | Claim, Fraud | admin | policy `GET /internal/policies/{id}` (insured and nominee names projected away) |
-| `policy_wording_search` | Claim | admin | rag `POST /internal/search` (read-only; passages marked untrusted) |
+| `policy_wording_search` | Claim | admin | rag `POST /internal/search` (read-only; passages marked untrusted). P3: one call per assessment topic, scoped to the claim's plan and category |
+| `claim_assessment` (P3) | Claim only | admin | claims `GET /internal/claims/{id}/assessment` (deterministic suggestion, payable range, reasons, evidence, wording topics) |
 | `my_claims`, `my_claim`, `my_kyc`, `my_policies` | Support | owner | public `GET /claims`, `/claims/{id}`, `/customers/me/kyc`, `/policies` with the customer's own JWT |
 
 Every call is checked four times before any request is made:
@@ -703,3 +704,39 @@ finish -> assemble -> human_review (interrupt) -> resume -> record_outcome
 - Customer KYC screens contain no note or queue wording (Vitest check).
 
 **Evaluation:** `data-seed/agents/kyc_cases.json` holds 20 synthetic cases whose OCR text runs through the real `kyc_checks` and then `kyc_assessment`. `services/customer-service/tests/kyc_eval.py` prints a report; `test_kyc_eval.py` gates agreement ≥ 0.9 with the expected note and band, no miss on likely-invalid or HIGH cases, expected codes raised, every reason explained, and no identity data in results. The cases were written with kyc-v1, so this checks consistency with the documented rules, not real-world accuracy.
+
+### 21.7 Claim Assessment Agent (P3, 2026-12-10)
+Advisory claim assessments for admins. **The rules are deterministic and live in claims-service; the agent adds cited policy wording (RAG), collaborates with the Fraud agent through LangGraph, applies a quality gate that can only make the suggestion more cautious, explains it and stops for a person.** A person decides with the existing `POST /claims/{id}/review`; the agent cannot call it, cannot pay, and customers never see an assessment.
+
+**Input (read-only internal endpoint, internal token):** claims `GET /internal/claims/{claim_id}/assessment` gathers the claim, its stored document check results (never re-run), the claim summary, the policy (policy-service) and the plan's published terms (catalog `GET /plans/{id}`: exclusions, co-pay, waiting period), and returns `claim_assessment.assess(...)`. The customer's description is masked and only matched against exclusion words, never returned. No names. Policy or catalog outages give `POLICY_UNAVAILABLE` / no plan terms instead of a guess.
+
+**Rules (`claims-service/app/claim_assessment.py`, `RULES_VERSION = "claim-v1"`, pure).** Each rule has a category, an effect, a reason, a next step and the policy-wording topic that should confirm it:
+
+| Effect | Codes |
+|---|---|
+| not payable (hard rule) | `INCIDENT_BEFORE_POLICY_START`, `INCIDENT_AFTER_POLICY_END`, `INITIAL_WAITING_PERIOD` (health, < 30 days, not an accident) |
+| information | `POLICY_UNAVAILABLE`, `POLICY_NOT_IN_FORCE`, `CLAIM_TYPE_NOT_COVERED`, `TREATMENT_BEFORE_COVER`, `EARLY_DEATH_CLAIM` (life, first 12 months), `POSSIBLE_EXCLUSION` (description words), `AMOUNT_ABOVE_SUM_INSURED`, `CLAIM_EXCEEDS_BILLED`, `BILL_AMOUNT_UNREAD`, `CONDITIONAL_CO_PAYMENT`, `NO_DOCUMENTS`, `MISSING_REQUIRED_DOCUMENT` (per category and claim type), `DOCUMENT_UNREADABLE`, `DOCUMENT_REJECTED`, `DOCUMENT_INCONSISTENT`, `LATE_SUBMISSION`, `ALREADY_DECIDED` |
+| amount / info | `CO_PAYMENT`, `MOTOR_DEDUCTIBLE` |
+
+- **Suggestion:** `LIKELY_NOT_PAYABLE` if any hard rule; `NEEDS_INFORMATION` if any information rule; otherwise `LIKELY_PAYABLE`. `DOCUMENTS_PENDING` (checks still running) gives no suggestion.
+- **Payable range** (if admissible): claimed → capped at the sum insured → capped at the billed total → co-payment / deductible, every step listed. A suggestion for the reviewer, never an approved amount.
+- The result also lists missing evidence, inconsistencies, recommended actions, the wording topics to look up (cover, exclusions, claims; waiting periods for health; limits when an amount rule applies), the rules version and a disclaimer. No wording approves, rejects or pays (test).
+
+**Agent (`app/claim.py`, `build_claim_agent` in `app/graph.py`):**
+```
+plan <-> act  (claim_review_bundle, claim_assessment, policy_details, customer_kyc_status,
+               policy_wording_search x topic)
+   -> assess -(DOCUMENTS_PENDING / UNAVAILABLE)------------------------------> explain -> finish
+            -(no wording confirms the cover)-> coverage_missing -> FRAUD AGENT (nested subgraph)
+            -(otherwise)-----------------------------------------> FRAUD AGENT
+FRAUD AGENT -> quality_gate -> explain -> finish -> assemble -> human_review (interrupt) -> record_outcome
+```
+- `assess` copies the assessment unchanged and attaches **citations**: a passage counts for a topic only if its section heading matches that topic (e.g. "4. Waiting periods"); the quote (240 characters), title, section and pages are kept, marked untrusted. Each reason gets `citations` and `wording_confirmed`; `coverage` records which topics were cited.
+- **Fraud collaboration:** the P1 Fraud agent runs as a nested subgraph inside the claim agent, so its band is available to the gate (`completed_agents == ["fraud_agent", "claim_agent"]`).
+- **Quality gate (only ever lowers to `NEEDS_INFORMATION`):** `HARD_RULE_NOT_IN_WORDING` (every hard rule depends on wording that was not found; facts from the policy record such as the incident date do not need wording), `COVERAGE_EVIDENCE_MISSING` (payable without cover wording: the agent never assumes cover), `FRAUD_REVIEW_REQUIRED` (fraud HIGH; also priority HIGH), `FRAUD_SCREEN_UNAVAILABLE`. MEDIUM fraud adds a check without changing the suggestion.
+- `explain` uses the shared grounded explainer: fake provider → template; a real model only sees numbered sources (the assessment and cited passages), sentences without a valid citation are dropped, template fallback on any failure.
+- Draft: claim points first, the `claim` block (suggestion, rules suggestion, range, missing evidence, inconsistencies, gate), merged next steps and `recommendation: null`. Review tasks carry `claim_suggestion`. `record_outcome` observes the admin's decision on the existing endpoint.
+
+**Admin UI (AI features on):** an "AI claim assessment" panel in the claim review dialog ("AI suggestion · advisory"; suggestion, fraud band, quality-gate notice, payable range with steps, missing evidence, inconsistencies, reasons with evidence and cited wording, "no wording found" notes, next steps; "Prepare AI assessment"; "AI suggestion matched / differed"). The AI review queue shows the claim suggestion and the detail dialog the full assessment. No approve, reject or pay button; customer screens contain no assessment wording (Vitest check).
+
+**Evaluation:** `data-seed/agents/claim_cases.json` holds 22 synthetic claims (health, life, motor, travel) whose OCR text runs through the real document checks and `claim_assessment.assess` (`services/claims-service/tests/claim_eval.py`), then the agent's citation logic and quality gate over the published policy wording (`data-seed/agents/claim_wording.json`, generated from the policy-wording generator) with the case's fraud band (`services/agent-service/tests/claim_eval_agent.py`). Gates: agreement ≥ 0.9 (rules and final), no missed not-payable case, nothing wrongly called payable, expected codes, ranges and missing evidence, citation validity 1.0, reasons needing wording cited ≥ 0.9, the gate never raises. The cases were written with claim-v1, so this measures consistency with the documented rules, not real-world accuracy.
