@@ -323,7 +323,7 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Evaluation:** 30 scripted conversations, intent accuracy 1.00, no leaks.
   - **Tests:** agent 127, Vitest 110, unit runner green, live 173 passed / 2 skipped; browser walk-through of the customer panel.
   - **Pushed with approval** (`4c84129`, `90beb3b`); **CI run 11 (48601993153) green:** 14 images built and scanned; live Compose suites (support agent e2e, P1-P3 agents, KYC, authorisation, core app) and restart recovery from the PostgreSQL checkpoint passed. `CI_PUBLISH=false`, nothing published.
-- [x] P5 Multi-agent integration and hardening (2026-12-10; local commit, not pushed).
+- [x] P5 Multi-agent integration and hardening (2026-12-10; pushed to `main` as `1fc9f23` with approval; CI run 12 green: 14 images built and scanned, unit, contract, live and restart suites passed, nothing published).
   - **Grounding:** citations carry `plan_id`; "my policy" questions scoped to the customer's policy, clarifying question when several match, other plans' wording never presented as the customer's cover, general sources labelled.
   - **Recovery:** restart check adds a KYC review decided before the restart, a pending support clarification and an open escalation.
   - **Security:** cross-agent injection, allow-list, admin-route, PII, outage, budget, missing-evidence and evidence-provenance tests.
