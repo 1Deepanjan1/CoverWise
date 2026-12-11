@@ -507,3 +507,21 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
   - The generated SQL was reviewed with stub inputs.
   - The same clear-history assertions hold on the native SQLite databases, using the ids from a live run: 0 conversations, checkpoints and rag threads left; the request kept; 7 of 7 runs kept and marked; 54 steps kept, none containing the question; the other customer's 2 conversations and 28 checkpoints untouched.
   - Docker is not available on this host, so the PostgreSQL run itself happens only in CI.
+
+**CI run 15** ([48745535216](https://github.com/1Deepanjan1/CoverWise/actions/runs/48745535216), commit `97917ff`): **failed** at the new migration check: "migration did not add the four memory columns". The Clear chat history check in PostgreSQL had already passed.
+- **Root cause:** a pre-existing weakness in `wait_gateway_ok`. It accepted `"status":"ok"` anywhere in `/health/services`, and every healthy service's own entry contains that text. So it returned while agent-service was still starting, and the column check ran before the migration had run.
+- **Fix (`580b756`):** match the overall status (`"status":"ok","gateway"`), as `scripts/vm/staging.sh` already does. This makes every wait in the live job stricter, including the existing restart phase. No assertion was relaxed.
+
+**CI run 16** ([48747607372](https://github.com/1Deepanjan1/CoverWise/actions/runs/48747607372), commit `580b756`, 2026-12-11): **green**, `AI_PROVIDER=fake`.
+- Lint and unit tests passed. All 14 images built and passed the scan.
+- The live suites passed, and the restart phase passed with the stricter health wait.
+- **Clear chat history checked directly in PostgreSQL:** all seven checks passed.
+  - removed: the conversation rows, checkpoints/writes/blobs and the customer's rag threads, messages and feedback;
+  - kept: the open request and the audit runs and steps (chat text replaced);
+  - untouched: the other customer.
+- **Pre-P7 migration in PostgreSQL:** passed on a database holding conversations, escalations, runs and steps from every suite.
+  - Dropping the four columns, then restarting, re-added them; one `memory_migrated` was logged; the count + md5 snapshot of every existing value was identical; the new columns were empty on the old rows.
+  - A second start migrated nothing and changed nothing.
+  - `test_chat_memory.py` then passed on the migrated table.
+- Publishing skipped (`CI_PUBLISH=false`). No annotations on the live job.
+- `scripts/deploy/lib.sh` has the same loose health match in its deploy wait. It was not changed here; it is a separate follow-up.
