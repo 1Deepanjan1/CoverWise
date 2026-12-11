@@ -21,7 +21,7 @@ All companies, plans, people, documents and payments are made up. Payments are s
 | Multi-agent AI (LangGraph agent-service): Fraud Detection, KYC Verification, Claim Assessment and Customer Support agents, human review, checkpointing, hardening | ✅ Implemented and tested offline with the fake provider (P0–P5); advisory only, a person decides |
 | CI/CD (GitHub Actions: lint, tests, 14 image builds and scans, live Compose tests, restart recovery) | ✅ Running on `main`; image publishing switched off (`CI_PUBLISH=false`) |
 | Model-assisted agents (P6: intent fallback, validated tool proposals, grounded explanations) | ✅ Implemented and mock-tested; ⏳ real-model verification pending |
-| Ask CoverWise memory (P7: follow-ups, earlier chats and support history, New chat / Clear chat history, 90-day retention) | ✅ Implemented and tested locally with the fake provider; ⏳ PostgreSQL/CI run after an approved push |
+| Ask CoverWise memory (P7: follow-ups, earlier chats and support history, New chat / Clear chat history, 90-day retention) | ✅ Implemented and tested (fake provider); CI run 14 green on PostgreSQL |
 
 ## Architecture
 ```
