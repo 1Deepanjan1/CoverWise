@@ -524,4 +524,16 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
   - A second start migrated nothing and changed nothing.
   - `test_chat_memory.py` then passed on the migrated table.
 - Publishing skipped (`CI_PUBLISH=false`). No annotations on the live job.
-- `scripts/deploy/lib.sh` has the same loose health match in its deploy wait. It was not changed here; it is a separate follow-up.
+- `scripts/deploy/lib.sh` had the same loose health match in its deploy wait (fixed separately, see below).
+
+**Deploy health gate** (`scripts/deploy/lib.sh`):
+- **The fix.** `wait_healthy` now succeeds only when the gateway's overall `/health/services` status is ok. A new `health_ok` checks for `"status":"ok","gateway"`, the same rule as `scripts/vm/staging.sh` and the CI `wait_gateway_ok`. Before, the text `"status":"ok"` anywhere in the body passed, so a deploy, rollback or restore could be reported healthy while a service was down, degraded or still starting.
+- **Who uses it.** `deploy.sh` (both modes; its automatic rollback triggers when the check fails), `rollback.sh` (both calls) and `restore.sh` all call this one shared helper, and no other deploy script reads `/health/services`. The other scripts that source `lib.sh` (`ai-profile.sh`, `backup.sh`, `publish-images.sh`, `scan-images.sh`) do not wait on health.
+- **Regression tests.** `tests/contract/test_deploy_health.py` has 11 tests, using a fake `curl`, and is added to the CI offline contract list in `scripts/ci/unit-tests.sh`. They cover:
+  - a healthy gateway passes;
+  - a degraded gateway fails even though some services report ok, both with a service down and with a degraded database;
+  - an unavailable gateway (connection refused) fails;
+  - `health_ok` rejects empty, HTML error and gateway-only bodies;
+  - deploy, rollback and restore use the shared gate.
+- **Proof the tests catch the bug.** Against the old loose match, 6 of the 11 fail; with the fix, all pass.
+- **Local results.** Offline contract tests: 134 passed (was 123). Full `tests/contract`: 156 passed. Ruff is clean.

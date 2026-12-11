@@ -101,11 +101,15 @@ ensure_ai_passwords() {  # adds AI database passwords missing from an older .env
 
 running() { [[ -n "$(C ps -q 2>/dev/null)" ]]; }
 
-wait_healthy() {  # gateway /health/services reports every core service ok
+# The gateway's OVERALL status: {"status":"ok","gateway":"ok","services":{...}}. Each service's entry also contains
+# "status":"ok", so matching that anywhere passed while another service was down or still starting.
+health_ok() { [[ "$1" == *'"status":"ok","gateway"'* ]]; }
+
+wait_healthy() {  # gateway /health/services reports every service ok (overall status, not one service's)
   local deadline=$((SECONDS + ${1:-180})) body=""
   while ((SECONDS < deadline)); do
     body="$(curl -fsS http://127.0.0.1:8000/health/services 2>/dev/null || true)"
-    if [[ "$body" == *'"status":"ok"'* ]]; then
+    if health_ok "$body"; then
       echo "healthy: $body"
       return 0
     fi

@@ -25,7 +25,8 @@ SERVICE_DIRS=(services/auth-service services/customer-service services/catalog-s
   services/policy-service services/payment-service services/claims-service services/notification-service
   services/document-service services/rag-service services/agent-service api-gateway)
 OFFLINE_CONTRACT=(tests/contract/test_compose.py tests/contract/test_image_scan.py
-  tests/contract/test_ci_workflow.py tests/contract/test_publish_images.py tests/contract/test_ci_annotations.py)
+  tests/contract/test_ci_workflow.py tests/contract/test_publish_images.py tests/contract/test_ci_annotations.py
+  tests/contract/test_deploy_health.py)
 
 failed=()
 run() {  # run <name> <dir> <command...>
