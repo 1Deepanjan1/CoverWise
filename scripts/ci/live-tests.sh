@@ -15,6 +15,9 @@
 #   4. recovery: both databases and the document services restart cleanly and the files are still there, and an agent
 #      workflow paused at human review before the restarts resumes afterwards from its PostgreSQL checkpoint, with
 #      the customer's policy and claim unchanged (tests/e2e/test_agent_restart.py, two phases).
+#   5. P7 chat memory in PostgreSQL (scripts/ci/memory-pg-checks.sh): Clear chat history removes the conversation
+#      rows, checkpoints and rag threads and keeps the request and audit rows; the migration of a simulated pre-P7
+#      table keeps every existing value, and a second start migrates nothing.
 # Always removes its own containers and volumes at the end (KEEP_STACK=1 keeps them for debugging).
 # Never touches the production project ("coverwise") and never pulls CoverWise images.
 set -euo pipefail
@@ -137,6 +140,10 @@ echo "  no restarts and no database waits"
 
 say "Live test suites (contract, authorisation, end-to-end incl. KYC, claim documents, assistant)"
 JUNIT="$(mktemp "${TMPDIR:-/tmp}/coverwise-live-junit.XXXXXX")"
+# shellcheck source=scripts/ci/memory-pg-checks.sh
+source scripts/ci/memory-pg-checks.sh  # the working directory is the repository root (cd above)
+export MEMORY_CHECK_STATE
+MEMORY_CHECK_STATE="$(mktemp "${TMPDIR:-/tmp}/coverwise-memory-check.XXXXXX")"
 if ! GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests -q -rfE -p no:cacheprovider --junitxml "$JUNIT"; then
   annotate junit "$JUNIT" --title-prefix "Live test failed"
   rm -f -- "$JUNIT"
@@ -147,6 +154,11 @@ if ! GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests -q -rfE -p no:cache
   die "live test suites failed (failing tests are annotated above)"
 fi
 rm -f -- "$JUNIT"
+
+say "Clear chat history, checked directly in PostgreSQL (conversations, checkpoints, rag threads; kept: request, audit)"
+memory_clear_check "$MEMORY_CHECK_STATE"
+rm -f -- "$MEMORY_CHECK_STATE"
+unset MEMORY_CHECK_STATE
 
 say "Recovery: pause an agent workflow at human review, then restart both databases and the services"
 export AGENT_RESTART_STATE
@@ -169,6 +181,12 @@ check_storage restart
 say "Paused agent workflow after the restarts (checkpoint restored, core data unchanged, resume)"
 agent_phase verify
 rm -f -- "$AGENT_RESTART_STATE"
+
+say "PostgreSQL migration of an existing pre-P7 chat table (disposable CI database), then run it again"
+memory_migration_check
+say "Chat memory on the migrated table"
+GATEWAY_URL=http://127.0.0.1:8000 "$PY" -m pytest tests/e2e/test_chat_memory.py -q -rfE -p no:cacheprovider \
+  || die "chat memory failed on the migrated table"
 
 echo
 echo "Live Docker Compose tests passed for $DOCKERHUB_REPO:*-$IMAGE_TAG"

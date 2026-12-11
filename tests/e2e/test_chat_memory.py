@@ -7,6 +7,8 @@ and keeps the open support request for the team.
 """
 
 import json
+import os
+from pathlib import Path
 
 from tests.conftest import API, register_customer
 from tests.e2e.test_agents import _claim
@@ -19,9 +21,16 @@ def _chat(http, h, message, **extra):
     return r.json()
 
 
+def _record_for_database_check(**ids) -> None:
+    """CI only (MEMORY_CHECK_STATE): the ids scripts/ci/memory-pg-checks.sh looks up directly in PostgreSQL."""
+    target = os.getenv("MEMORY_CHECK_STATE")
+    if target:
+        Path(target).write_text(json.dumps(ids), encoding="utf-8")
+
+
 def test_memory_follow_ups_earlier_chats_isolation_and_clear_history(http, admin_headers):
-    _, alice = register_customer(http, "Meera Pillai")
-    _, bob = register_customer(http, "Rohan Das")
+    alice_user, alice = register_customer(http, "Meera Pillai")
+    bob_user, bob = register_customer(http, "Rohan Das")
     a_claim = _claim(http, alice, _active_policy(http, alice, insured="Meera Pillai"))
     b_claim = _claim(http, bob, _active_policy(http, bob, insured="Rohan Das"))
 
@@ -68,7 +77,8 @@ def test_memory_follow_ups_earlier_chats_isolation_and_clear_history(http, admin
 
     # a policy question creates an assistant thread in rag-service; Clear chat history deletes it too
     question = "What is the waiting period for pre-existing diseases?"
-    _chat(http, alice, question, conversation_id=latest["conversation_id"])
+    policy = _chat(http, alice, question, conversation_id=latest["conversation_id"])
+    alice_bodies = (first, follow, kyc, latest, esc, asked, policy)
     cleared = http.delete(f"{API}/agents/support/history", headers=alice)
     assert cleared.status_code == 200, cleared.text
     done = cleared.json()
@@ -84,3 +94,12 @@ def test_memory_follow_ups_earlier_chats_isolation_and_clear_history(http, admin
     assert http.get(f"{API}/agents/support/history", headers=bob).json()["conversations"]  # Bob's memory untouched
     queue = http.get(f"{API}/agents/support/escalations", headers=admin_headers).json()
     assert any(e["reference"] == reference for e in queue)  # the team still has the request
+    _record_for_database_check(
+        alice_id=alice_user["id"],
+        bob_id=bob_user["id"],
+        alice_runs=[b["run_id"] for b in alice_bodies],
+        alice_conversations=sorted({b["conversation_id"] for b in alice_bodies}),
+        bob_runs=[b_first["run_id"], b_last["run_id"]],
+        escalation_id=esc["reply"]["escalation"]["id"],
+        question=question,
+    )

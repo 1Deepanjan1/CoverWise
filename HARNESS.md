@@ -488,4 +488,22 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 - Live Compose suites passed on PostgreSQL, including `tests/e2e/test_chat_memory.py`: follow-up re-fetching the current status after the claim moved on, isolation between two customers, request history, and Clear chat history (conversations deleted, `PostgresSaver.delete_thread` ran for each support run without error, the rag thread purge deleted at least one thread, the open request kept). The four agents and the existing insurance journeys passed unchanged.
 - The restart phase passed across restarts of `postgres`, `knowledge-db` and the service containers: claim review, the decided KYC review, the support clarification and escalation, and the new memory phase (the conversation topic and the earlier chat still resolve the claim afterwards).
 - Publishing skipped (`CI_PUBLISH=false`); nothing pushed to Docker Hub. Annotations: the usual 10 ESLint `react-refresh` warnings, no errors.
-- **Not covered by CI:** the PostgreSQL branch of `memory.migrate` on a table that already has rows. CI starts from an empty database, so the columns are created by `create_all` and no `ALTER TABLE` runs; the data-preserving migration was verified on SQLite only (local database and unit test). CI also does not query PostgreSQL afterwards to confirm the checkpoint rows are gone (unit tests confirm it on SQLite).
+- **Not covered by CI run 14** (closed by the PostgreSQL checks below): the PostgreSQL branch of `memory.migrate` on a table that already has rows. CI starts from an empty database, so the columns are created by `create_all` and no `ALTER TABLE` runs; the data-preserving migration was verified on SQLite only (local database and unit test). CI also does not query PostgreSQL afterwards to confirm the checkpoint rows are gone (unit tests confirm it on SQLite).
+
+**PostgreSQL checks for chat memory** (`scripts/ci/memory-pg-checks.sh`, sourced by `live-tests.sh`). They run only against the disposable CI project's `knowledge-db`, which `dc down -v` removes at the end, and never against a local, VM or Azure database. Queries run with `psql` inside that container.
+- **Clear chat history, checked in PostgreSQL** (after the live suites). `tests/e2e/test_chat_memory.py` writes its customer, run, conversation and request ids to `MEMORY_CHECK_STATE` (CI only). The script then confirms:
+  - removed: the cleared `support_conversations` rows; every `checkpoints`, `checkpoint_writes` and `checkpoint_blobs` row of the cleared runs; and the customer's rag `conversations`, `messages` and `feedback`;
+  - kept: the OPEN support request with its summary, and every cleared run's `agent_runs` row, marked `memory_cleared`; its `agent_steps` rows are kept without the question text, which is replaced by `[cleared]`;
+  - untouched: the other customer's conversations and checkpoints.
+- **Migration of an existing pre-P7 table** (after the restart phase, so the database holds conversations, escalations, agent runs and steps from all the suites):
+  1. Stop agent-service.
+  2. Take a count + md5 snapshot of the pre-P7 conversation columns and of every escalation, run and step.
+  3. Drop the four memory columns (the pre-P7 schema) and confirm the snapshot is unchanged.
+  4. Start agent-service. It must add the four columns, log exactly one `memory_migrated`, leave the snapshot identical, and leave the new columns empty on the existing rows.
+  5. Restart again. Nothing is migrated (no second log) and the columns and snapshot are unchanged.
+  6. Run `test_chat_memory.py` again on the migrated table.
+- **Checked locally:**
+  - `bash -n` passes on both scripts.
+  - The generated SQL was reviewed with stub inputs.
+  - The same clear-history assertions hold on the native SQLite databases, using the ids from a live run: 0 conversations, checkpoints and rag threads left; the request kept; 7 of 7 runs kept and marked; 54 steps kept, none containing the question; the other customer's 2 conversations and 28 checkpoints untouched.
+  - Docker is not available on this host, so the PostgreSQL run itself happens only in CI.

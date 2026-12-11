@@ -346,7 +346,8 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Migration:** four nullable columns added on startup; verified on the local database without data loss.
   - **UI:** New chat and Clear chat history (with confirmation) under the panel header.
   - **Tests:** agent 212, rag 52, Vitest 116, unit runner green, hard evaluation 0.976 (H09 fixed without a model), live 175 passed / 8 skipped, native restart 4 + 4, browser at desktop and 375 px.
-  - **Not done:** the PostgreSQL migration of a table with existing rows is not exercised by CI (empty database; verified on SQLite only); real-Azure behaviour; non-English follow-ups still need the model (H04).
+  - PostgreSQL verification gaps closed with `scripts/ci/memory-pg-checks.sh` (CI only, disposable database): Clear chat history checked row by row in PostgreSQL; migration of a simulated pre-P7 table with existing conversations, escalations and runs keeps every value; a second start migrates nothing.
+  - **Not done:** real-Azure behaviour; non-English follow-ups still need the model (H04).
 - [x] P0 pushed to `main` with approval (`7adc805`, `a31e10b`, `004a111` restart check, `34caa3c` fix).
   - CI run 5 failed: a deadlock in PostgresSaver setup. The checkpointer is now built at startup.
   - **CI run 6 (48299503962) is green:** 14 images built and scanned; live suites, PostgreSQL checkpointing, a paused workflow surviving restarts, human-in-the-loop resume, and the core app all pass.
