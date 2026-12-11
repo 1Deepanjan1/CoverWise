@@ -451,3 +451,14 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 
 - **Not verified (needs real Azure, see docs/azure-openai-setup.md §7):** JSON-mode accuracy of gpt-4.1-mini, usefulness of tool proposals, grounded-explanation keep rate, retrieval thresholds with real embeddings (`RAG_MIN_SIMILARITY` 0.30 uncalibrated), the answer evaluation, real token counts, latency and 429 behaviour.
 - The hard evaluation's two known misses (H04 Hinglish, H09 follow-up) are exactly what the classify fallback targets; the mocked tests show the wiring works, but whether gpt-4.1-mini labels them correctly is unverified.
+
+- **Live suite after the Compose contract update (native, 2026-12-11):** 174 passed, 6 skipped (restart phases).
+
+**CI run 13** ([48722990770](https://github.com/1Deepanjan1/CoverWise/actions/runs/48722990770), commit `1d923a5`, 2026-12-11): **green**, with `AI_PROVIDER=fake` enforced by the workflow.
+- Lint and unit tests (2 min): Ruff, pytest for 11 services + common, including the 20 mocked-Azure agent tests, the JSON output, embedding and settings tests and the embedding-space tests; offline contract tests (including the updated agent-service Compose contract); ESLint, Vitest, build.
+- Build, scan, live test (8 min): all 14 images built and passed the layer, config and history scan.
+- Storage check: agent-service writes and reads the shared AI usage ledger volume as its service user, alongside document- and rag-service.
+- Live Compose suites passed on PostgreSQL: the four agents, authorization, the existing insurance journeys and the rag index migration, which ran on a fresh PostgreSQL index.
+- The restart phase passed: claim review, the KYC review decided before the restart, and the support clarification and escalation, across restarts of `postgres`, `knowledge-db` and the service containers.
+- Publishing skipped (`CI_PUBLISH=false`); nothing pushed to Docker Hub. Annotations: the usual 10 ESLint `react-refresh` warnings, no errors.
+- No real Azure call anywhere: model paths were exercised only with mocked clients.

@@ -331,7 +331,7 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Fixes:** quality gate records every failed check; support classifier (negation, decision bait, status lists, punctuation); P4 live test left test brochures active.
   - **Tests:** agent 168, Vitest 110, unit runner green, RAG evaluations unchanged, live 174 passed / 6 skipped, native restart check passed.
   - **Not done from the original P5 row:** cross-case fraud flagging, stale-draft handling, trace viewer polish, `ai-eval.ps1 -Agents`.
-- [~] P6 Azure OpenAI (gpt-4.1-mini, text-embedding-3-small): preparation done 2026-12-11, local commit, not pushed; **real-Azure verification pending** (the user creates the resource and deployments manually).
+- [~] P6 Azure OpenAI (gpt-4.1-mini, text-embedding-3-small): preparation on `main` as `1d923a5` (pushed with approval; CI run 13 green: 14 images built and scanned, unit, mocked-Azure, contract, live and restart suites passed, nothing published); **real-Azure verification pending** (the user creates the resource and deployments manually).
   - **Agents:** validated model help with `AI_PROVIDER=azure` only: support intent fallback, tool proposals for all four agents (through `tools.authorize`; wording search and policy answers rules-only), grounded explanations; deterministic scores, notes, suggestions and human review unchanged.
   - **Limits:** `AGENT_MAX_MODEL_CALLS`, JSON-mode output validated by schema, configurable timeout; agent-service shares the AI usage ledger in Compose.
   - **Embeddings:** `embedding_space` per chunk, vector search within one space, migration of existing indexes, size check, admin index status, `seed-knowledge.ps1 -Reindex/-Status`, cache key includes provider and space.
