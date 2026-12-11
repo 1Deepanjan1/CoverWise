@@ -71,7 +71,8 @@ wait_gateway_ok() {  # wait_gateway_ok <attempts>: every service healthy through
   local body=""
   for _ in $(seq 1 "$1"); do
     body="$(curl -sS -m 5 http://127.0.0.1:8000/health/services 2>/dev/null || true)"
-    if [[ "$body" == *'"status":"ok"'* ]]; then return 0; fi
+    # the overall status (first key, before "gateway"): every service's own "status":"ok" also appears in the body
+    if [[ "$body" == *'"status":"ok","gateway"'* ]]; then return 0; fi
     sleep 5
   done
   echo "last health response: ${body:-<none>}" >&2
