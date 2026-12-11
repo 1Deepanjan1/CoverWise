@@ -213,6 +213,9 @@ export const listReviewTasks = ({ status, kind, band } = {}) =>
 // ---- Ask CoverWise support agent (customers: own records, cited policy answers, "Talk to a person") ----
 /** payload: { message, conversation_id?, escalate?, plan_id?, category? } → { conversation_id, reply, pii_masked } */
 export const supportChat = (payload) => request('/agents/support/chat', { method: 'POST', body: payload });
+/** P7 memory: the customer's own recent chats (topics, numbers) and support requests; and Clear chat history. */
+export const supportHistory = () => request('/agents/support/history');
+export const clearSupportHistory = () => request('/agents/support/history', { method: 'DELETE' });
 export const listSupportEscalations = (status = 'OPEN') => request('/agents/support/escalations', { query: { status } });
 export const resolveSupportEscalation = (id, note) =>
   request(`/agents/support/escalations/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: { note: note || null } });

@@ -13,7 +13,7 @@ export default function AssistantLauncher() {
   const { user, isAdmin } = useAuth();
   const [open, setOpen] = useState(false);
   // signed-in customers get the support agent (their own records + policy answers); admins keep the policy assistant
-  const chat = useAssistantChat({ support: Boolean(user) && !isAdmin && aiFeaturesEnabled() });
+  const chat = useAssistantChat({ support: Boolean(user) && !isAdmin && aiFeaturesEnabled(), userId: user?.id });
 
   if (HIDDEN_ON.some((p) => matchPath(p, pathname))) return null;
   const { scope, label } = scopeFromLocation(pathname, search);

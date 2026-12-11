@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CategoryT = Literal["health", "life", "motor", "travel"]
 
@@ -78,3 +78,17 @@ class FeedbackRequest(BaseModel):
     message_id: int = Field(gt=0)
     rating: Literal[-1, 1]
     comment: str | None = Field(default=None, max_length=500)
+
+
+class PurgeRequest(BaseModel):
+    """P7: delete assistant threads. One customer's (user_id), and/or specific threads (conversation_ids)."""
+
+    model_config = ConfigDict(extra="forbid")
+    user_id: int | None = Field(default=None, ge=1)
+    conversation_ids: list[str] | None = Field(default=None, min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def _something_to_delete(self):
+        if self.user_id is None and not self.conversation_ids:
+            raise ValueError("user_id or conversation_ids is required")
+        return self

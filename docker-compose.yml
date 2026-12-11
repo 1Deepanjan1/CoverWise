@@ -277,6 +277,7 @@ services:
       <<: *service-env
       RAG_DATABASE_URL: postgresql+psycopg://cw_rag:${RAG_DB_PASSWORD:-}@knowledge-db:5432/coverwise_knowledge
       AI_USAGE_DB: /data/ai-usage/ai-usage.db
+      SUPPORT_MEMORY_DAYS: ${SUPPORT_MEMORY_DAYS:-90}   # P7: assistant threads kept as long as chat memory
     volumes:
       - aiusage:/data/ai-usage
     mem_limit: 512m
@@ -295,6 +296,7 @@ services:
       <<: *service-env
       AGENT_DATABASE_URL: postgresql+psycopg://cw_agent:${AGENT_DB_PASSWORD:-}@knowledge-db:5432/coverwise_agent
       AI_USAGE_DB: /data/ai-usage/ai-usage.db   # P6: model calls count against the same daily token cap
+      SUPPORT_MEMORY_DAYS: ${SUPPORT_MEMORY_DAYS:-90}   # P7: Ask CoverWise memory retention (days)
     volumes:
       - aiusage:/data/ai-usage
     mem_limit: 384m

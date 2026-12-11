@@ -483,6 +483,15 @@ REGISTRY = ToolRegistry(
             project=_pick(PAYMENT_FIELDS),
         ),
         Tool(
+            "my_support_history",
+            "The signed-in customer's own earlier Ask CoverWise chats (topics, claim/policy numbers, outcome; no "
+            "message text) and support requests (reference, state, dates; no staff notes), within retention.",
+            frozenset({SUPPORT}),
+            "owner",
+            "agent",
+            "/agents/support/history",
+        ),
+        Tool(
             "my_claim_documents",
             "Document types and check states for one of the signed-in customer's claims (no files, no text).",
             frozenset({SUPPORT}),

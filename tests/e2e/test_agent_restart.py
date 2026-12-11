@@ -125,6 +125,31 @@ def test_prepare_a_support_conversation_and_an_open_escalation(http):
     )
 
 
+@pytest.mark.skipif(PHASE != "prepare", reason="runs only before a restart (AGENT_RESTART_PHASE=prepare)")
+def test_prepare_chat_memory(http):
+    _, h = register_customer(http, "Anil Rao")
+    claim = _claim(http, h, _active_policy(http, h, insured="Anil Rao"))
+    r = http.post(f"{API}/agents/support/chat", headers=h, json={"message": "Where is my claim?"})
+    assert r.status_code == 200 and claim["claim_number"] in r.json()["reply"]["text"], r.text
+    _save("memory", {"customer": h, "conversation_id": r.json()["conversation_id"],
+                     "claim_number": claim["claim_number"]})  # fmt: skip
+
+
+@pytest.mark.skipif(PHASE != "verify", reason="runs only after a restart (AGENT_RESTART_PHASE=verify)")
+def test_chat_memory_survives_the_restart(http):
+    """P7: the topic (short-term) and the earlier conversation (episodic) are in the database, not in the process."""
+    saved = _load("memory")
+    h = saved["customer"]
+    body = {"message": "and when was it submitted?", "conversation_id": saved["conversation_id"]}
+    r = http.post(f"{API}/agents/support/chat", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["reply"]["intents"] == ["claim_status"] and saved["claim_number"] in r.json()["reply"]["text"]
+    new = http.post(f"{API}/agents/support/chat", headers=h, json={"message": "What about my claim from last time?"})
+    assert new.status_code == 200 and saved["claim_number"] in new.json()["reply"]["text"], new.text
+    history = http.get(f"{API}/agents/support/history", headers=h).json()
+    assert any(c["refs"].get("claim_status") == [saved["claim_number"]] for c in history["conversations"]), history
+
+
 @pytest.mark.skipif(PHASE != "verify", reason="runs only after a restart (AGENT_RESTART_PHASE=verify)")
 def test_paused_workflow_and_core_data_survive_the_restart(http, admin_headers):
     saved = _load("claim")

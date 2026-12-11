@@ -239,6 +239,11 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .assistant-head { flex-wrap: wrap; }
 .assistant-head > :first-child { flex: 1 1 140px; min-width: 0; }
 .assistant-head-actions .btn { white-space: nowrap; }
+.assistant-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
+.assistant-confirm { display: grid; gap: var(--space-2); padding: var(--space-3); border-bottom: 1px solid var(--color-border); background: var(--color-bg); font-size: var(--font-size-sm); }
+.assistant-confirm p { margin: 0; }
+.assistant-confirm-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.assistant-notice { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
 .assistant-list { list-style: none; margin: 0; padding: var(--space-3); flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .assistant-empty { color: var(--color-text-muted); font-size: var(--font-size-sm); padding: var(--space-3); display: grid; gap: var(--space-3); }
 .assistant-suggestions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }

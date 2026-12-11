@@ -151,7 +151,12 @@ def test_rules_still_decide_when_they_found_an_intent(client, services, azure):
 def test_follow_up_reference_must_come_from_the_customers_own_messages(client, services, azure):
     first = chat(client, "Where is my claim CLM-2612-AAAAAA?")
     azure(answers(classify='{"intents": ["claim_status"], "claim_number": "CLM-2612-AAAAAA"}'))
+    # P7: an English follow-up is resolved by the rules from the conversation's topic; the model is not called
     follow = chat(client, "and when was it submitted?", conversation_id=first["conversation_id"])
+    assert "CLM-2612-AAAAAA" in follow["reply"]["text"]
+    assert support_events(follow, "classify") == []
+    # one the rules can't read goes to the model, and its reference is kept because the customer used it
+    follow = chat(client, "aur woh kab submit hua?", conversation_id=first["conversation_id"])
     assert "CLM-2612-AAAAAA" in follow["reply"]["text"]
     assert support_events(follow, "classify")[0]["dropped_refs"] == 0
 

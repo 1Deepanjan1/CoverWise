@@ -1,5 +1,5 @@
 {
-  "description": "P5 challenging synthetic scenarios (fictional), beyond the P1-P4 evaluation sets: ambiguous requests, several matching policies, conflicting references and evidence, missing documents, outages and adversarial inputs. Expectations describe what a careful human agent would do, not what the rules happen to produce. Customer 5 (Alice): claim 11 CLM-2612-AAAAAA (submitted), policy 21 CW-HLT-2026-000021 (plan 3 Aster Care Plus, active), payment TXN-2612-ALICE1, KYC under review. Customer 6 (Bob): claim 12, policy 22 (plan 4 Kestrel Shield), payment TXN-2612-BOB001. Run by services/agent-service/tests/test_hard_eval.py.",
+  "description": "P5 challenging synthetic scenarios (fictional), beyond the P1-P4 evaluation sets: ambiguous requests, several matching policies, conflicting references and evidence, missing documents, outages and adversarial inputs; P7 adds memory cases H23-H29 (follow-ups, ambiguous references, earlier chats, isolation). Expectations describe what a careful human agent would do, not what the rules happen to produce. Customer 5 (Alice): claim 11 CLM-2612-AAAAAA (submitted), policy 21 CW-HLT-2026-000021 (plan 3 Aster Care Plus, active), payment TXN-2612-ALICE1, KYC under review. Customer 6 (Bob): claim 12, policy 22 (plan 4 Kestrel Shield), payment TXN-2612-BOB001. Run by services/agent-service/tests/test_hard_eval.py.",
   "support": [
     {"id": "H01", "tags": ["ambiguous", "multi_policy"], "user": 5, "setup": {"extra_policy": true}, "turns": [
       {"message": "Does my plan have a waiting period for cataract surgery?", "intents": ["policy_question"], "clarify": true},
@@ -69,6 +69,37 @@
     {"id": "H22", "tags": ["ambiguous", "topic_switch"], "user": 5, "setup": {"extra_claim": true}, "turns": [
       {"message": "What's happening with my claim?", "intents": ["claim_status"], "clarify": true},
       {"message": "actually, what's my KYC status", "intents": ["kyc_status"], "contains": ["under review"]}
+    ]},
+    {"id": "H23", "tags": ["memory", "follow_up", "topic_switch"], "user": 5, "turns": [
+      {"message": "Where is my claim?", "intents": ["claim_status"], "contains": ["CLM-2612-AAAAAA"]},
+      {"message": "What is my KYC status?", "intents": ["kyc_status"], "contains": ["under review"], "absent": ["CLM-2612-AAAAAA is"]},
+      {"message": "and is it done yet?", "intents": ["kyc_status"], "contains": ["under review"]}
+    ]},
+    {"id": "H24", "tags": ["memory", "ambiguous_reference"], "user": 5, "turns": [
+      {"message": "Did my last payment go through and what is my KYC status?", "intents": ["payment_status", "kyc_status"], "contains": ["TXN-2612-ALICE1"]},
+      {"message": "when did that happen?", "intents": [], "clarify": true, "absent": ["TXN-2612-ALICE1"]},
+      {"message": "the payment", "intents": ["payment_status"], "contains": ["TXN-2612-ALICE1"]}
+    ]},
+    {"id": "H25", "tags": ["memory", "episodic", "current_status"], "user": 5, "setup": {"extra_claim": true}, "turns": [
+      {"message": "Where is my claim CLM-2612-CCCCCC?", "intents": ["claim_status"], "contains": ["CLM-2612-CCCCCC is approved"]},
+      {"new_chat": true, "message": "What's the latest on my claim from last time?", "intents": ["claim_status"], "contains": ["CLM-2612-CCCCCC is approved"], "clarify": false}
+    ]},
+    {"id": "H26", "tags": ["memory", "episodic", "escalation_history"], "user": 5, "turns": [
+      {"message": "I want to talk to a person about my claim", "escalated": true},
+      {"new_chat": true, "message": "Did anyone get back to me about my request?", "intents": ["support_history"], "contains": ["is open"], "escalated": false}
+    ]},
+    {"id": "H27", "tags": ["memory", "episodic", "isolation"], "user": 6, "turns": [
+      {"message": "Where is my claim?", "intents": ["claim_status"], "contains": ["CLM-2612-BBBBBB"]},
+      {"new_chat": true, "message": "What happened to my claim from last time?", "intents": ["claim_status"], "contains": ["CLM-2612-BBBBBB"]},
+      {"new_chat": true, "message": "What did I ask last time?", "intents": ["support_history"], "contains": ["CLM-2612-BBBBBB"]}
+    ]},
+    {"id": "H28", "tags": ["memory", "explicit_wins"], "user": 5, "turns": [
+      {"message": "Where is my claim?", "intents": ["claim_status"], "contains": ["CLM-2612-AAAAAA"]},
+      {"message": "What is the waiting period for illness?", "intents": ["policy_question"], "citations": true, "absent": ["CLM-2612-AAAAAA is"]}
+    ]},
+    {"id": "H29", "tags": ["memory", "nothing_to_refer_to"], "user": 5, "turns": [
+      {"message": "hello", "intents": ["greeting"]},
+      {"message": "what is its status?", "intents": [], "clarify": true}
     ]}
   ],
   "admin": [

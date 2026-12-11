@@ -18,6 +18,7 @@ const SUPPORT_SUGGESTIONS = [
 export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, onClose }) {
   const [text, setText] = useState('');
   const [sourceError, setSourceError] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
   const listRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -55,12 +56,33 @@ export default function AssistantPanel({ chat, scopeLabel, signedIn, loginHref, 
           {signedIn && chat.support && (
             <Button variant="ghost" size="sm" onClick={chat.escalate} disabled={chat.busy}>Talk to a person</Button>
           )}
-          {chat.messages.length > 0 && (
-            <Button variant="ghost" size="sm" onClick={chat.reset}>New chat</Button>
-          )}
           <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close assistant">✕</Button>
         </div>
       </header>
+      {signedIn && (
+        <div className="assistant-tools" role="toolbar" aria-label="Chat options">
+          <Button variant="secondary" size="sm" onClick={chat.reset} disabled={chat.busy || chat.messages.length === 0}>New chat</Button>
+          {chat.support && (
+            <Button variant="ghost" size="sm" onClick={() => setConfirmClear(true)} disabled={chat.busy} aria-expanded={confirmClear}>
+              Clear chat history
+            </Button>
+          )}
+        </div>
+      )}
+      {confirmClear && (
+        <div className="assistant-confirm" role="group" aria-label="Clear chat history?">
+          <p>Delete all your saved Ask CoverWise conversations? Open support requests stay with our team.</p>
+          <div className="assistant-confirm-actions">
+            <Button variant="danger" size="sm" loading={chat.busy} onClick={async () => { await chat.clearHistory(); setConfirmClear(false); }}>
+              Yes, clear history
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmClear(false)} disabled={chat.busy}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {chat.notice && (
+        <p className={`assistant-note assistant-notice${chat.notice.error ? ' is-error' : ''}`} role="status">{chat.notice.text}</p>
+      )}
 
       {!signedIn ? (
         <div className="assistant-empty">

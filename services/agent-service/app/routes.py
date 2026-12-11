@@ -19,7 +19,7 @@ from coverwise_common.errors import ApiError
 from coverwise_common.security import CurrentUser, get_current_user, require_admin
 from coverwise_common.text import clean_text
 
-from . import escalations, runner
+from . import escalations, memory, runner
 from .database import database
 from .graph import ReviewDecision
 from .models import AgentRun, AgentStep, ReviewTask, SupportEscalation
@@ -290,15 +290,38 @@ def support_chat(
     questions and "Talk to a person". Read-only: it never changes a policy, claim, KYC record or payment."""
     message, pii = _customer_guard(user, body.message)
     scope = {k: v for k, v in {"plan_id": body.plan_id, "category": body.category}.items() if v is not None}
+    memory.cleanup_if_due()  # retention (at most once a day)
     conv = escalations.conversation_for(db, user.id, body.conversation_id, scope)
     if conv is None:
         raise ApiError(404, "Conversation not found")
-    run_id = _run_support(db, request, user, message, escalations.context(conv, body.escalate))
+    context = escalations.context(conv, body.escalate, memory.previous(db, user.id, conv.id))
+    run_id = _run_support(db, request, user, message, context)
     values = runner.state_values(run_id)
     reply = runner.customer_view(values)["reply"] or {}
     rag = next((i["data"] for i in (values.get("evidence") or {}).values() if i.get("source") == "policy_answer"), None)
-    escalations.remember(db, conv, message, reply, values.get("support") or {}, (rag or {}).get("conversation_id"))
+    escalations.remember(db, conv, message, reply, values, (rag or {}).get("conversation_id"))
     return {"conversation_id": conv.id, "run_id": run_id, "reply": reply, "pii_masked": pii}
+
+
+@router.get("/support/history")
+def support_history(user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)):
+    """The customer's own recent Ask CoverWise conversations (topics, numbers, outcome; no message text) and support
+    requests, within the retention period. Also the `my_support_history` tool's endpoint."""
+    if user.is_admin:
+        raise ApiError(403, "Chat history is for customers")
+    return memory.history(db, user.id)
+
+
+@router.delete("/support/history")
+def clear_support_history(user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)):
+    """Clear chat history: the customer's conversations, their run checkpoints and assistant threads. Open support
+    requests and the audit trail (without chat text) are kept for the support team."""
+    if user.is_admin:
+        raise ApiError(403, "Chat history is for customers")
+    try:
+        return memory.clear(db, user.id)
+    except ApiError:
+        raise ApiError(503, "Your chat history couldn't be cleared right now. Please try again.") from None
 
 
 @router.get("/support/escalations")

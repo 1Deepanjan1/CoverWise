@@ -27,6 +27,11 @@ def max_model_calls() -> int:
     return _int("AGENT_MAX_MODEL_CALLS", 6, 0, 20)
 
 
+def support_memory_days() -> int:
+    """P7: how long Ask CoverWise remembers a customer's conversations (retrieval and cleanup)."""
+    return _int("SUPPORT_MEMORY_DAYS", 90, 1, 3650)
+
+
 def run_timeout_seconds() -> int:
     return _int("AGENT_RUN_TIMEOUT_SECONDS", 120, 5, 900)
 

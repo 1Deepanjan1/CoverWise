@@ -87,6 +87,9 @@ class FakeServices:
     def __init__(self):
         self.calls: list[tuple] = []
         self.down: set[str] = set()
+        self.history_calls: list[int] = []
+        self.rag_purges: list[dict] = []
+        self.rag_down = False
         self.claims = {
             11: {
                 "id": 11,
@@ -351,10 +354,22 @@ class FakeServices:
                 if sid not in self.kyc:
                     raise ApiError(404, "KYC submission not found")
                 return self.kyc[sid]
+            if path == "/internal/conversations/purge" and method == "POST":
+                if self.rag_down:
+                    raise ApiError(503, "The rag service is unavailable")
+                self.rag_purges.append(json)
+                return {"deleted": len((json or {}).get("conversation_ids") or []) or 1}
             if parts[:2] == ["internal", "customers"] and parts[3] == "kyc":
                 return {"user_id": int(parts[2]), "status": "UNDER_REVIEW"}
             raise AssertionError(f"unexpected internal call {method} {path}")
         user = decode_token(token)  # owner routes: the service decides what this customer may see
+        if path == "/agents/support/history" and method == "GET":  # agent-service's own route (P7 memory)
+            from app import memory
+            from app.database import database
+
+            self.history_calls.append(user.id)
+            with database.SessionLocal() as db:
+                return memory.history(db, user.id)
         if path == "/claims":
             return [c for c in self.claims.values() if c["user_id"] == user.id]
         if parts[0] == "claims" and len(parts) == 2:
@@ -432,4 +447,7 @@ def clean_tables():
         for model in (AgentStep, ReviewTask, AgentRun, SupportConversation, SupportEscalation):
             db.query(model).delete()
         db.commit()
+    from app import memory
+
+    memory.reset_for_tests()
     yield

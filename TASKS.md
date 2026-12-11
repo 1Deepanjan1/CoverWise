@@ -338,6 +338,15 @@ Plan: [docs/multi-agent-langgraph-plan.md](docs/multi-agent-langgraph-plan.md). 
   - **Tests:** 20 mocked-Azure agent tests, JSON/embedding/settings tests, embedding-space tests; all suites, evaluations, live (after the Compose contract update) and the restart check green.
   - **Guide:** `docs/azure-openai-setup.md` (portal steps, `.env`, commands, cost, rollback).
   - **Still to do with Azure:** check, reindex, smoke test, optional paid evaluations, calibrate `RAG_MIN_SIMILARITY`; push and CI only on approval.
+- [x] P7 Ask CoverWise memory (2026-12-11, committed locally, not pushed).
+  - **Short-term:** conversation topic (intents + claim/policy numbers, never statuses) for follow-ups; explicit words win; ambiguous references and references with nothing to refer to get a clarifying question; a coverage follow-up is scoped to the policy discussed; chat restored after a reload (`sessionStorage`, per user).
+  - **Episodic:** episode summary per conversation (topics, numbers, outcome); "my claim from last time" from the latest earlier chat; `support_history` intent and owner tool `my_support_history` (`GET /agents/support/history`: requests and recent chats, no text or staff notes).
+  - **Semantic:** the existing RAG knowledge base, unchanged.
+  - **Privacy:** customer-scoped queries, `SUPPORT_MEMORY_DAYS` (90) on retrieval and cleanup (startup + daily), Clear chat history (`DELETE /agents/support/history`: conversations, run checkpoints, rag threads via `POST /internal/conversations/purge`; open requests and the audit trail kept, chat text in steps cleared).
+  - **Migration:** four nullable columns added on startup; verified on the local database without data loss.
+  - **UI:** New chat and Clear chat history (with confirmation) under the panel header.
+  - **Tests:** agent 212, rag 52, Vitest 116, unit runner green, hard evaluation 0.976 (H09 fixed without a model), live 175 passed / 8 skipped, native restart 4 + 4, browser at desktop and 375 px.
+  - **Not done:** PostgreSQL and container-restart verification (CI, after an approved push); real-Azure behaviour; non-English follow-ups still need the model (H04).
 - [x] P0 pushed to `main` with approval (`7adc805`, `a31e10b`, `004a111` restart check, `34caa3c` fix).
   - CI run 5 failed: a deadlock in PostgresSaver setup. The checkpointer is now built at startup.
   - **CI run 6 (48299503962) is green:** 14 images built and scanned; live suites, PostgreSQL checkpointing, a paused workflow surviving restarts, human-in-the-loop resume, and the core app all pass.

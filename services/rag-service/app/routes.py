@@ -12,10 +12,10 @@ from coverwise_ai.usage import BudgetExceeded
 from coverwise_common.errors import ApiError
 from coverwise_common.security import CurrentUser, get_current_user, require_internal
 
-from . import assistant, retrieval, store
+from . import assistant, retrieval, store, threads
 from .database import database
 from .models import Chunk, Conversation, Feedback, Message
-from .schemas import ChatRequest, ChatResponse, FeedbackRequest, IndexRequest, SearchRequest
+from .schemas import ChatRequest, ChatResponse, FeedbackRequest, IndexRequest, PurgeRequest, SearchRequest
 
 logger = logging.getLogger("rag")
 router = APIRouter(prefix="/assistant", tags=["assistant"])
@@ -24,6 +24,7 @@ internal = APIRouter(prefix="/internal", tags=["internal"], dependencies=[Depend
 
 @router.post("/chat", response_model=ChatResponse)
 def chat(body: ChatRequest, user: CurrentUser = Depends(get_current_user), db: Session = Depends(database.session)):
+    threads.cleanup_if_due(database.SessionLocal)  # retention of old threads (at most once a day)
     try:  # query embedding and follow-up rewriting also count against the daily AI budget
         prep = assistant.prepare(db, user, body.message, body.conversation_id, body.category, body.plan_id)
     except BudgetExceeded as exc:
@@ -140,6 +141,12 @@ def index_status(db: Session = Depends(database.session)):
 @internal.post("/documents/{document_id}/deactivate")
 def deactivate(document_id: int, db: Session = Depends(database.session)):
     return {"removed": store.deactivate_document(db, document_id)}
+
+
+@internal.post("/conversations/purge")
+def purge_conversations(body: PurgeRequest, db: Session = Depends(database.session)):
+    """P7 "Clear chat history" and retention (called by agent-service): deletes threads, messages and feedback."""
+    return {"deleted": threads.purge(db, body.user_id, body.conversation_ids)}
 
 
 @internal.post("/search")

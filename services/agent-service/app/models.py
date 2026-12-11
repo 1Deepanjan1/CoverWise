@@ -83,8 +83,17 @@ class SupportConversation(Base):
     scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # plan_id / category of the page asked from
     recent: Mapped[list | None] = mapped_column(JSON, nullable=True)  # last masked customer messages (max 6)
     turns: Mapped[int] = mapped_column(Integer, default=0)
+    # P7 memory: identifiers only (claim/policy numbers), never statuses or record contents, so a follow-up always
+    # fetches the current record. topic = what the last turn was about; topics/refs = the episode summary.
+    topic: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [{"intent": "claim_status", "refs": [...]}]
+    topics: Mapped[list | None] = mapped_column(JSON, nullable=True)  # intents seen in this conversation
+    refs: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # intent -> numbers the conversation was about
+    outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)  # answered/clarified/escalated/unanswered
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+MEMORY_COLUMNS = {"topic": "JSON", "topics": "JSON", "refs": "JSON", "outcome": "VARCHAR(20)"}  # P7 migration
 
 
 class SupportEscalation(Base):

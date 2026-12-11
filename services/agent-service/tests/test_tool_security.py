@@ -63,11 +63,23 @@ def test_write_and_decision_tools_cannot_be_registered(method, service, path, sc
 
 
 def test_agent_code_never_calls_write_methods_directly():
-    source = "\n".join(p.read_text(encoding="utf-8") for p in APP_DIR.glob("*.py"))
+    source = "\n".join(p.read_text(encoding="utf-8") for p in APP_DIR.glob("*.py") if p.name != "memory.py")
     assert not re.search(r"call_service\(\s*\"(POST|PUT|PATCH|DELETE)\"", source)
-    assert not re.search(r"\.(post|put|patch|delete)\(", source.replace("router.post(", ""))
+    routes_removed = source.replace("router.post(", "").replace("router.delete(", "")  # route decorators, not calls
+    assert not re.search(r"\.(post|put|patch|delete)\(", routes_removed)
     # the only outbound HTTP path is tools.transport, used by tools.execute
     assert source.count("transport(") == 2  # definition + the single call in execute()
+
+
+def test_memory_makes_one_outbound_call_only_to_delete_the_customers_assistant_threads():
+    """P7 "Clear chat history" and retention delete the customer's own assistant threads in rag-service. That is
+    the only outbound call outside the tool executor: one internal path, never reachable by an agent or a model."""
+    source = (APP_DIR / "memory.py").read_text(encoding="utf-8")
+    assert not re.search(r"call_service\(|httpx|\.(post|put|patch|delete)\(", source)
+    calls = re.findall(r"transport\(([^)]*)\)", source)
+    assert len(calls) == 1
+    assert calls[0].startswith('"POST", "rag", "/internal/conversations/purge"')
+    assert "memory" not in "".join(t.name for t in tools.REGISTRY.all())  # no tool can trigger it
 
 
 def test_allow_lists_and_model_tool_specs_follow_agent_roles():
@@ -75,7 +87,7 @@ def test_allow_lists_and_model_tool_specs_follow_agent_roles():
     assert names["kyc_agent"] == {"kyc_submission_summary", "kyc_assessment", "customer_kyc_status"}
     assert names["support_agent"] == {
         "my_claims", "my_claim", "my_claim_documents", "my_kyc", "my_policies", "my_policy", "my_payments",
-        "policy_answer",
+        "policy_answer", "my_support_history",
     }  # fmt: skip
     support_tools = [tools.REGISTRY.get(n) for n in names["support_agent"]]
     assert all(t.scope == "owner" and not t.path.startswith("/internal/") for t in support_tools)

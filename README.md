@@ -21,6 +21,7 @@ All companies, plans, people, documents and payments are made up. Payments are s
 | Multi-agent AI (LangGraph agent-service): Fraud Detection, KYC Verification, Claim Assessment and Customer Support agents, human review, checkpointing, hardening | ✅ Implemented and tested offline with the fake provider (P0–P5); advisory only, a person decides |
 | CI/CD (GitHub Actions: lint, tests, 14 image builds and scans, live Compose tests, restart recovery) | ✅ Running on `main`; image publishing switched off (`CI_PUBLISH=false`) |
 | Model-assisted agents (P6: intent fallback, validated tool proposals, grounded explanations) | ✅ Implemented and mock-tested; ⏳ real-model verification pending |
+| Ask CoverWise memory (P7: follow-ups, earlier chats and support history, New chat / Clear chat history, 90-day retention) | ✅ Implemented and tested locally with the fake provider; ⏳ PostgreSQL/CI run after an approved push |
 
 ## Architecture
 ```
@@ -210,8 +211,8 @@ Admins review agent work in **Admin › AI review**. Details: [ARCHITECTURE.md �
 | Script | What it runs | Last result |
 |---|---|---|
 | `lint.ps1` | Ruff + ESLint | 0 errors |
-| `test.ps1` | Unit tests: 13 pytest suites (agent-service includes the agent evaluations) + offline contract tests + Vitest (no running stack needed) | 644 backend + 123 contract + 110 frontend passed |
-| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant, claim documents, KYC, the four agents, rate limits and lockout | 174 passed, 6 skipped (restart phases, run around a restart) |
+| `test.ps1` | Unit tests: 13 pytest suites (agent-service includes the agent evaluations) + offline contract tests + Vitest (no running stack needed) | 673 backend + 123 contract + 116 frontend passed |
+| `e2e.ps1` | Live contract, authorization and end-to-end journeys, including the Policy Assistant, claim documents, KYC, the four agents, chat memory, rate limits and lockout | 175 passed, 8 skipped (restart phases, run around a restart) |
 | `ai-eval.ps1 [-Answers]` | Retrieval evaluation on 67 golden questions plus an access-leak probe. `-Answers` adds the answer evaluation (grounding, citations, 10 refusal cases) | hit@1 0.985, recall@6 1.00, 0 leaks; answers: citation accuracy 0.97, refusals 10/10 (fake provider) |
 | `scripts/vm/run-pgvector-tests.sh` | rag-service suite against isolated PostgreSQL + pgvector (Linux host with Docker) | 23 passed |
 

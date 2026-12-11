@@ -37,7 +37,7 @@ from coverwise_common import config
 from coverwise_common.errors import ApiError
 from coverwise_common.security import CurrentUser
 
-from . import retrieval, store
+from . import retrieval, store, threads
 from .database import database
 from .models import Conversation, Message
 
@@ -83,7 +83,10 @@ def _conversation(db: Session, user: CurrentUser, conversation_id: str | None) -
 
 def _history(db: Session, conversation_id: str) -> list[dict]:
     rows = db.scalars(
-        select(Message).where(Message.conversation_id == conversation_id).order_by(Message.id.desc()).limit(6)
+        select(Message)
+        .where(Message.conversation_id == conversation_id, Message.created_at >= threads.cutoff())  # retention
+        .order_by(Message.id.desc())
+        .limit(6)
     ).all()
     return [{"role": m.role, "content": m.content} for m in reversed(rows) if not m.refused]
 

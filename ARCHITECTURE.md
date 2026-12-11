@@ -815,3 +815,37 @@ Structured output: `coverwise_ai.structured.complete_json` asks for JSON mode (`
 Bounds: `AGENT_MAX_MODEL_CALLS` (default 6) classify/plan calls per run on top of `AGENT_MAX_STEPS` / `AGENT_MAX_TOOL_CALLS` / the run timeout; explanations are one call per explain node. Every call still goes through the shared daily token ledger, output cap (`AI_MAX_COMPLETION_TOKENS`), bounded retry and per-process concurrency limit. `AZURE_OPENAI_TIMEOUT_SECONDS` (default 30, 5–120) replaces the fixed 60 s. In Compose, agent-service now mounts the shared `aiusage` volume (`AI_USAGE_DB`), so its model calls count against the same daily cap; CI's storage check covers it.
 
 **Embedding spaces.** Every chunk stores `embedding_space` (`fake:hashed-bow-v1:1536` or `azure:<AZURE_OPENAI_EMBEDDING_MODEL>:1536`). Vector search and similarity scoring only compare chunks from the current space; chunks from another space can still match by keyword but never by vector. Existing indexes are migrated on start (column added, labelled fake: Azure was never used before P6). Embedding responses of the wrong count or size raise `EmbeddingMismatch` (indexing returns 502 `EMBEDDING_MISMATCH`, nothing stored). `GET /api/documents/index-status` (admin) reports chunks per space and `stale_documents`; `seed-knowledge.ps1 -Reindex` re-embeds every active document and fails while any is left behind, `-Status` only reports. Answer-cache keys include the provider and embedding space.
+
+### 21.11 Ask CoverWise memory (P7, 2026-12-11)
+The Customer Support Agent (21.8) now has three kinds of memory. No new service, store or dependency: four columns on agent-service's `support_conversations`, one internal route in rag-service, and `sessionStorage` in the browser.
+
+| Memory | What is kept | Where | Used for |
+|---|---|---|---|
+| Short-term | last 6 masked customer messages, the pending clarifying question, the **topic** of the last turn (`[{intent, refs: [claim/policy numbers]}]`) | `support_conversations` (agent-service DB; PostgreSQL in Compose) and the browser tab (`sessionStorage`, open chat only) | follow-ups ("and when was it submitted?"), restoring the chat after a reload |
+| Episodic | per conversation: `topics`, `refs` (numbers per intent, ≤ 5), `outcome` (answered / clarified / escalated / unanswered); the customer's support requests | `support_conversations`, `support_escalations` | "my claim from last time", "did anyone get back to me?" |
+| Semantic | policy documents | existing rag-service knowledge base (pgvector / SQLite), unchanged | policy answers with citations |
+
+**Rules (`support.apply_memory`, deterministic, after the per-clause intents):**
+- Memory holds **identifiers only**, never statuses or record fields. A remembered claim, policy, payment or KYC topic is always fetched again with the customer's token, so the reply shows the current state.
+- **Explicit words win.** A status intent or a claim/policy number in the message is used as written; memory only fills what the message leaves open. A named number that isn't the customer's is "not found", as before.
+- **Follow-up in the same chat:** a short message (≤ 12 words) with a reference word (it, that, this, those, the same…) or a follow-up opener (and, what about…) and no intent of its own reuses the topic. A coverage question ("does it cover…") stays a document question, scoped to the policy discussed if there was exactly one.
+- **Ambiguity is asked, never guessed:** a topic with several records (e.g. payment and KYC) → "Do you mean your payment or KYC?" (the answer keeps the remembered number); one claim topic without a number while the customer has several claims → pick a claim; a reference with nothing to refer to (and no document thread) → pick a topic.
+- **Earlier chats:** "last time / before / earlier" with a status intent uses the numbers from this chat, else from the customer's most recent earlier conversation within retention; several numbers → clarification.
+- **Support history:** new intent `support_history` ("what happened to my request?", "did anyone get back to me?", "what did I ask last time?", `ESC-nnnnn`) → new owner tool `my_support_history` (`GET /agents/support/history` with the customer's JWT). Replies list open/resolved requests and the last chat's topics and numbers, and offer a fresh lookup; they never repeat a remembered status. Asking about a request is not a request for a person (no duplicate escalation).
+- The model (P6, Azure only) still sees only the current conversation's masked messages; earlier chats contribute numbers, never text. With the fake provider, H09 ("and when was it submitted?") is now answered by the rules.
+
+**API (agent-service, customer JWT; admin → 403, no token → 401):**
+
+| Endpoint | Notes |
+|---|---|
+| `GET /agents/support/history` | `{retention_days, conversations: [{id, started_at, last_active_at, turns, topics, refs, outcome}] (last 5), escalations: [{reference, status, topics, created_at, resolved_at}]}`: no message text, summaries or staff notes |
+| `DELETE /agents/support/history` | Clear chat history → `{conversations, checkpoints, assistant_threads, kept_open_requests}`. Order: rag-service threads first (if rag-service is down: 503 and nothing is deleted), then the customer's conversations, then the checkpoints of their support runs (`delete_thread`). Kept: support requests (the team still needs them) and the audit trail (`agent_runs`, `agent_steps`), with the policy-question text in step details replaced by `[cleared]` and the run marked `memory_cleared` |
+| rag-service `POST /internal/conversations/purge` | internal token only; `{user_id?, conversation_ids?}` (at least one); deletes threads with their messages and feedback, owner-filtered by `user_id` |
+
+**Isolation:** every memory query filters by the signed-in customer's id; another customer's conversation id is 404; `previous` and `history` only read the caller's rows; the browser keeps chats per user id and clears them on sign-out or a 401.
+
+**Retention (`SUPPORT_MEMORY_DAYS`, default 90, 1–3650; agent- and rag-service):** retrieval ignores conversations whose last activity is older (an expired conversation id is 404; the app then starts a new chat), resolved requests older than the period are not listed, and assistant follow-up history ignores older messages. Cleanup runs at startup and at most once a day: expired conversations, the checkpoints of support runs older than the period, their assistant threads and resolved requests are deleted. Open requests are kept until the team resolves them.
+
+**Migration:** on startup `memory.migrate` adds `topic`, `topics`, `refs`, `outcome` to an existing `support_conversations` table (`ALTER TABLE ADD COLUMN`, idempotent; no row rewritten). Verified on the local database: 67 conversations, 11 escalations and 182 runs kept.
+
+**UI:** a toolbar under the panel header with **New chat** (starts over on screen; earlier chats stay remembered) and **Clear chat history** (inline confirmation; reports which open request stays with the team). The open chat (≤ 40 messages and its conversation id) is restored after a reload from `sessionStorage`, per user, cleared by New chat, sign-out, a 401 or closing the tab.

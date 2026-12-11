@@ -1,7 +1,10 @@
 from coverwise_common.app_factory import create_service_app
 from coverwise_common.db import Database
 
-from . import models  # noqa: F401 - register tables
+from . import (
+    memory,
+    models,  # noqa: F401 - register tables
+)
 from .database import database
 from .graph import get_graph
 from .routes import router
@@ -15,7 +18,9 @@ def prepare(_db: Database) -> None:
     the graph lock that setup() held (CI run 5). At startup no request transaction exists, and later requests never
     run setup() again.
     """
+    memory.migrate(_db)  # P7 columns on an existing support_conversations table (idempotent, keeps rows)
     get_graph()
+    memory.cleanup_if_due(force=True)  # retention: memory older than SUPPORT_MEMORY_DAYS
 
 
 app = create_service_app(

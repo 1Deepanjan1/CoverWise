@@ -5,6 +5,7 @@ from sqlalchemy import select, text
 from coverwise_ai.settings import FAKE_EMBEDDING_SPACE
 from coverwise_common.db import Database
 
+from . import threads
 from .models import IndexState
 
 
@@ -55,3 +56,4 @@ def after_create(database: Database) -> None:
         if db.scalar(select(IndexState).where(IndexState.id == 1)) is None:
             db.add(IndexState(id=1, version=1))
             db.commit()
+    threads.cleanup_if_due(database.SessionLocal, force=True)  # P7 retention of assistant threads

@@ -24,7 +24,10 @@ POLICY_NUMBER = re.compile(r"\bCW-[A-Z]{3}-\d{4}-[0-9A-F]{6}\b", re.I)  # policy
 UNRESOLVED_LIMIT = 2  # consecutive turns without an answer before a person is asked to take over
 
 STATUS_INTENTS = ("claim_status", "policy_status", "payment_status", "kyc_status")
-INTENTS = STATUS_INTENTS + ("policy_question", "human", "action_request", "claim_decision", "greeting")
+INTENTS = STATUS_INTENTS + (
+    "policy_question", "human", "action_request", "claim_decision", "greeting", "support_history"
+)  # fmt: skip
+ESCALATION_NUMBER = re.compile(r"\bESC-\d{5}\b", re.I)
 
 _MINE = r"\b(my|mine|i|i've|i have|me)\b"
 _STATUS = r"\b(status|progress|track|update|stage|where|when|happen\w*|pending|approved|rejected|settled|yet|latest)\b"
@@ -77,6 +80,21 @@ PATTERNS = {
         r"|\b(legal|tax|financial|investment) advice\b"
     ),
     "greeting": re.compile(r"^(hi|hello|hey|thanks|thank you|ok|okay|good (morning|afternoon|evening))\b[\s!.]*$"),
+    # P7 episodic memory: the customer's own earlier chats and support requests
+    "support_history": re.compile(
+        r"\besc-\d{5}\b"
+        r"|\b(what happened|any (update|news)|updates?|status|progress|news)\b.{0,30}\b(request|complaint|escalation|"
+        r"ticket|support case)s?\b"
+        r"|\b(did|has|have) (anyone|someone|somebody|the team|your team|support|customer support)\b.{0,25}"
+        r"\b(get|got|gotten|come) back\b"
+        r"|\b(did|has|have) (anyone|someone|somebody|the team|your team|support|customer support)\b.{0,25}"
+        r"\b(contact|call|reply|replied|respond|responded|email)\w*"
+        r"|\bwhat (did|have) i (ask|asked|say|said|talk\w* about)\b"
+        r"|\b(my|our) (previous|past|last|earlier|old) (chats?|conversations?|questions?)\b"
+        r"|\b(chat|conversation|support) history\b"
+        r"|\b(last time|previously|before|earlier)\b.{0,30}\b(i |we )?(asked|chatted|talked|spoke)\b"
+        r"|\b(asked|chatted|talked|spoke)\b.{0,30}\b(last time|previously|before|earlier)\b"
+    ),
 }
 _QUESTIONISH = re.compile(
     rf"{_COVERAGE}|\b(what|how|which|when|why|does|do|is|are|can|will|explain|documents?|need|process)\b"
@@ -124,6 +142,16 @@ def clause_intents(clause: str) -> list[str]:
     found = [name for name, pattern in PATTERNS.items() if pattern.search(norm)]
     if "human" in found and _NEGATED_HUMAN.search(norm):
         found.remove("human")  # "I don't want to talk to a person, just ..." is not a request for a person
+    if "support_history" in found and "human" in found and not re.search(r"\b(talk|speak|chat) (to|with)\b", norm):
+        found.remove("human")  # "Did customer support get back to me?" asks about a request, not for a new one
+    if (
+        "support_history" in found
+        and any(i in STATUS_INTENTS for i in found)
+        and not re.search(
+            r"esc-\d{5}|request|complaint|escalation|ticket|history|get back|got back|contact|repl|respond", norm
+        )
+    ):
+        found.remove("support_history")  # "the claim I asked about before" is a claim lookup (memory fills the number)
     if "claim_decision" in found and "claim_status" not in found and "claim" in norm:
         found.append("claim_status")  # "Will my claim be approved?": can't predict, but show where it stands
     if "action_request" in found and re.match(r"(what|how|when|why|which|does|do|is|are|where)\b", norm):
@@ -139,7 +167,7 @@ def clause_intents(clause: str) -> list[str]:
     if status and coverage and not re.search(_STATUS, norm) and "claim_status" not in status:
         found = [i for i in found if i not in ("policy_status",)]  # "does my plan cover dental?" is a document question
         status = [i for i in found if i in STATUS_INTENTS]
-    if not status and not {"human", "action_request", "claim_decision", "greeting"} & set(found):
+    if not status and not {"human", "action_request", "claim_decision", "greeting", "support_history"} & set(found):
         if _QUESTIONISH.search(norm) or norm.endswith("?"):
             found.append("policy_question")
     return found
@@ -179,8 +207,10 @@ def classify(message: str, conversation: dict | None, escalate: bool = False) ->
         hint_text = ""
         if "policy_question" not in intents:
             intents.append("policy_question")
+    if selection and selection.get("policy_ref"):  # a remembered policy, picked from a topic question
+        policy_numbers = sorted(set(policy_numbers) | {selection["policy_ref"]})
     hints = {cat for word, cat in _CATEGORY_WORDS.items() if re.search(rf"\b{word}\b", hint_text)}
-    return {
+    found = {
         "intents": intents,
         "clauses": len(parts),
         "policy_question": question,
@@ -191,6 +221,98 @@ def classify(message: str, conversation: dict | None, escalate: bool = False) ->
         "selection": selection,
         "singular_claim": singular_claim,
     }
+    return apply_memory(found, message, conversation)
+
+
+# ---------------------------------------------------------------- P7 memory: follow-ups and earlier conversations
+# Memory holds identifiers only (claim and policy numbers, intents), never statuses: a remembered claim is always
+# fetched again, so the customer sees where it stands now. Explicit words in the message win over memory, and a
+# reference that could mean more than one thing is asked about instead of guessed.
+_REFERS = re.compile(r"\b(it|its|it's|that|this|those|these|them|they|the same|same one|that one|this one)\b")
+_FOLLOW_UP = re.compile(r"^(and|also|what about|how about|so|then|ok(ay)?,? (and|so|what)|and what about)\b")
+_PAST = re.compile(
+    r"\b(last time|before|previous(ly)?|earlier|the other day|last (chat|conversation|week|month)|i asked about)\b"
+)
+FOLLOW_UP_WORDS = 12
+TOPIC_WORDS = {"claim_status": "claim", "policy_status": "policy", "payment_status": "payment", "kyc_status": "KYC"}
+
+
+def _refs_for(memory: dict | None, intent: str) -> list[str]:
+    return list(((memory or {}).get(intent)) or [])
+
+
+def _use_refs(found: dict, intent: str, refs: list[str]) -> None:
+    """Point this turn at remembered numbers. One number: use it. Several: ask which (never guess)."""
+    if intent == "claim_status":
+        if len(refs) == 1:
+            found["claim_numbers"] = refs
+        found["singular_claim"] = True  # no single remembered claim: ask which one if the customer has several
+    elif intent in ("policy_status", "payment_status") and len(refs) == 1:
+        found["policy_numbers"] = refs
+
+
+def apply_memory(found: dict, message: str, conversation: dict) -> dict:
+    """Use the conversation's topic (short-term) and the last conversation (episodic) for references the message
+    leaves open. Returns `found` with a `memory` note saying what was used, for the audit trail and the tests."""
+    if found.get("selection"):
+        return found  # the customer answered our question: that answer is explicit
+    norm = _norm(message)
+    intents = list(found["intents"])
+    status = [i for i in intents if i in STATUS_INTENTS]
+    explicit = bool(found["claim_numbers"] or found["policy_numbers"])
+    topic = [t for t in conversation.get("topic") or [] if isinstance(t, dict) and t.get("intent")]
+    own_refs = conversation.get("refs") or {}
+    previous = (conversation.get("previous") or {}).get("refs") or {}
+
+    # "my claim from last time": an explicit topic with the number from earlier (this chat first, then the last one)
+    if status and not explicit and _PAST.search(norm):
+        used = []
+        for intent in status:
+            refs = _refs_for(own_refs, intent) or _refs_for(previous, intent)
+            if refs:
+                _use_refs(found, intent, refs)
+                used.append(intent)
+        if used:
+            found["memory"] = {"used": "earlier", "intents": used}
+        return found
+
+    # a follow-up in the same chat: "and when was it submitted?", "what about that one?"
+    unknown_only = set(intents) <= {"policy_question"}
+    short = len(norm.split()) <= FOLLOW_UP_WORDS
+    referring = bool(_REFERS.search(norm) or _FOLLOW_UP.search(norm))
+    if explicit or not unknown_only or not short or not referring:
+        return found
+    if re.search(_COVERAGE, norm):  # "does it cover dental?": a document question; scope it to the policy discussed
+        policies = {
+            r for t in topic if t["intent"] in ("policy_status", "policy_question") for r in t.get("refs") or []
+        }
+        if len(policies) == 1:
+            found["policy_numbers"] = sorted(policies)
+            found["personal_policy"] = True
+            found["memory"] = {"used": "topic", "intents": ["policy_question"]}
+        return found
+    statuses = sorted(
+        (t for t in topic if t["intent"] in STATUS_INTENTS), key=lambda t: STATUS_INTENTS.index(t["intent"])
+    )
+    if len(statuses) == 1:
+        t = statuses[0]
+        found["intents"] = [t["intent"]]
+        found["policy_question"], found["personal_policy"] = None, False
+        _use_refs(found, t["intent"], list(t.get("refs") or []))
+        found["memory"] = {"used": "topic", "intents": [t["intent"]]}
+        return found
+    nothing_to_refer_to = (
+        not topic and int(conversation.get("turns") or 0) > 0 and not conversation.get("rag_conversation_id")
+    )  # a document follow-up ("does it orbit fast?") goes to the assistant, which has that thread's history
+    if len(statuses) > 1 or (nothing_to_refer_to and _REFERS.search(norm)):
+        # it could mean several things (or we have nothing to refer to): ask, don't guess
+        options = [TOPIC_WORDS[t["intent"]] for t in statuses] or list(TOPIC_WORDS.values())
+        refs = {t["intent"]: list(t.get("refs") or []) for t in statuses}
+        found["intents"] = []
+        found["policy_question"], found["personal_policy"] = None, False
+        found["ambiguous"] = {"kind": "pick_topic", "options": options, "refs": refs}
+        found["memory"] = {"used": "ambiguous", "intents": sorted(refs)}
+    return found
 
 
 def _answer_to_clarification(message: str, pending: dict) -> dict | None:
@@ -224,7 +346,13 @@ def _answer_to_clarification(message: str, pending: dict) -> dict | None:
     if pending.get("kind") == "pick_topic":
         for word, intent in _CLARIFY_WORDS.items():
             if word in norm:
-                return {"intent": intent}
+                refs = list((pending.get("refs") or {}).get(intent) or [])
+                picked = {"intent": intent}
+                if len(refs) == 1 and intent == "claim_status":
+                    picked["claim_number"] = refs[0]
+                elif len(refs) == 1 and intent in ("policy_status", "payment_status"):
+                    picked["policy_ref"] = refs[0]
+                return picked
     return None
 
 
@@ -350,6 +478,8 @@ def steps(state: dict) -> list[tuple[str, object, str]]:
         out.append(("my_kyc", lambda s: {}, "Read the customer's own KYC status"))
     if "policy_question" in intents:
         out.append(("policy_answer", _policy_answer_args, "Answer the policy question from the documents"))
+    if "support_history" in intents:
+        out.append(("my_support_history", lambda s: {}, "Read the customer's own earlier chats and support requests"))
     return out
 
 
@@ -390,6 +520,9 @@ def resolve(state: dict) -> dict:
                 "clarification": {"kind": "pick_policy", "options": [p.get("policy_number") for p in options],
                                   "labels": [_policy_label(p) for p in options],
                                   "question": sup.get("policy_question")}}  # fmt: skip
+    if sup.get("ambiguous"):
+        return {"next": "clarify", "reason": "the reference could mean several things; ask which",
+                "clarification": sup["ambiguous"]}  # fmt: skip
     if not intents:
         return {"next": "clarify", "reason": "no topic recognised; ask what it is about",
                 "clarification": {"kind": "pick_topic", "options": ["claim", "policy", "payment", "KYC"]}}  # fmt: skip
@@ -404,7 +537,7 @@ def answered(state: dict) -> bool:
     if intents & {"action_request", "claim_decision", "greeting"}:
         return True
     asked = {"claim_status": "my_claims", "policy_status": "my_policies", "payment_status": "my_payments",
-             "kyc_status": "my_kyc"}  # fmt: skip
+             "kyc_status": "my_kyc", "support_history": "my_support_history"}  # fmt: skip
     for intent, tool in asked.items():  # a lookup made only to scope a policy question is not an answer
         if intent in intents and _evidence(state, tool) is not None:
             return True
@@ -669,6 +802,53 @@ def _kyc_lines(state: dict, lines: list, cards: list, steps_: list) -> None:
     cards.append({"type": "kyc", "label": "KYC", "status": status, "detail": detail, "href": "/profile"})
 
 
+def _or_list(words: list[str]) -> str:
+    words = [w for w in words if w]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " or " + words[-1]
+
+
+TOPIC_LABELS = {
+    "claim_status": "claim status", "policy_status": "policy details", "payment_status": "payments",
+    "kyc_status": "KYC", "policy_question": "policy questions", "human": "talking to a person",
+    "support_history": "earlier chats", "action_request": "changes to your account",
+    "claim_decision": "claim decisions",
+}  # fmt: skip
+
+
+def _history_lines(state: dict, lines: list, cards: list, steps_: list) -> None:
+    """Earlier chats and support requests (P7). Only topics, numbers, dates and request states: a remembered claim's
+    status is never repeated from memory; the customer is offered a fresh lookup instead."""
+    history = _evidence(state, "my_support_history")
+    if not isinstance(history, dict):
+        return
+    current = (state.get("conversation") or {}).get("id")
+    earlier = [c for c in history.get("conversations") or [] if c.get("id") != current]
+    requests = history.get("escalations") or []
+    days = history.get("retention_days")
+    if not earlier and not requests:
+        lines.append(f"I don't have any earlier chats or support requests from you in the last {days} days.")
+        return
+    for e in requests[:3]:
+        topics = ", ".join(TOPIC_LABELS.get(t, t) for t in e.get("topics") or []) or "your question"
+        if e.get("status") == "OPEN":
+            lines.append(f"Your support request {e['reference']} about {topics} from {_day(e.get('created_at'))} is "
+                         "open. A member of our team will contact you; you don't need to ask again.")  # fmt: skip
+        else:
+            lines.append(f"Your support request {e['reference']} about {topics} was resolved on "
+                         f"{_day(e.get('resolved_at'))}.")  # fmt: skip
+        cards.append({"type": "escalation", "label": e["reference"], "status": e.get("status"),
+                      "detail": f"{topics} · {_day(e.get('created_at'))}", "href": None})  # fmt: skip
+    if earlier:
+        last = earlier[0]
+        topics = [TOPIC_LABELS.get(t, t) for t in last.get("topics") or [] if t != "support_history"]
+        numbers = sorted({n for refs in (last.get("refs") or {}).values() for n in refs or []})
+        text = f"In your last chat, on {_day(last.get('last_active_at'))}, you asked about "
+        text += (", ".join(topics) or "general questions") + (f" ({', '.join(numbers[:4])})." if numbers else ".")
+        lines.append(text)
+        if (last.get("refs") or {}).get("claim_status"):
+            steps_.append('Ask "What is the latest on my claim from last time?" to see where it stands now.')
+
+
 def compose(state: dict) -> dict:
     """The customer-safe reply. Only customer-visible fields of the customer's own records are used."""
     sup = _support(state)
@@ -694,6 +874,8 @@ def compose(state: dict) -> dict:
         elif pending.get("kind") == "pick_policy":
             question = "You have more than one active policy. Which one is your question about?"
             options = pending.get("labels") or options
+        elif pending.get("refs"):
+            question = f"Do you mean your {_or_list(options)}?"
         else:
             question = "Is your question about a claim, a policy, a payment or your KYC?"
         clarification = {"question": question, "options": options}
@@ -703,6 +885,7 @@ def compose(state: dict) -> dict:
     _policy_lines(state, lines, cards, next_steps)
     _payment_lines(state, lines, cards, next_steps)
     _kyc_lines(state, lines, cards, next_steps)
+    _history_lines(state, lines, cards, next_steps)
 
     answer = _evidence(state, "policy_answer")
     if "policy_question" in intents:

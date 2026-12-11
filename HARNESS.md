@@ -462,3 +462,22 @@ Natively (full stop/start of every process, SQLite checkpointer) this passed on 
 - The restart phase passed: claim review, the KYC review decided before the restart, and the support clarification and escalation, across restarts of `postgres`, `knowledge-db` and the service containers.
 - Publishing skipped (`CI_PUBLISH=false`); nothing pushed to Docker Hub. Annotations: the usual 10 ESLint `react-refresh` warnings, no errors.
 - No real Azure call anywhere: model paths were exercised only with mocked clients.
+
+## 20. Ask CoverWise memory (P7, 2026-12-11; fake provider, native stack, not pushed)
+
+| Check | Command | Result |
+|---|---|---|
+| Memory unit tests (follow-ups with a fresh status lookup, identifiers-only storage, explicit question wins, ambiguous references clarified, earlier chats, history tool and route, isolation between customers, no earlier text in model context, retention on retrieval and cleanup, Clear chat history incl. checkpoints and rag threads, abort when rag is down, migration of an old table, topic across a restart) | `cd services\agent-service; ..\..\.venv\Scripts\python.exe -m pytest -q tests\test_memory.py` | 23 passed |
+| agent-service, full | `... -m pytest -q tests` | 212 passed (the mocked-Azure follow-up test now expects the rules to answer English follow-ups and the model only for one they can't read; the security test names the one memory purge call and the new history tool) |
+| rag-service (adds thread purge, ownership, internal-only, retention) | `cd services\rag-service; ... -m pytest -q tests` | 52 passed |
+| Full unit runner | `scripts\test.ps1` | all suites passed: 673 backend + 116 frontend |
+| Frontend | `npx vitest run; npx eslint .; npm run build` | 116 passed (6 new: restore after reload, New chat, Clear chat history with confirmation, failed clear, expired chat, per-user storage cleared on sign-out); 0 errors (the 11 existing `react-refresh` warnings); build ok |
+| Hard evaluation (adds H23-H29: topic switch, ambiguous reference, last time with current status, support history, isolation, explicit question wins, nothing to refer to) | `... tests\test_hard_eval.py -s` | support 0.976 (41/42 turns; was 0.92), admin 1.00, safety violations 0. H09 (follow-up) now passes with the fake provider; the only miss is H04 (Hinglish) |
+| P4 support evaluation | `... tests\test_support_eval.py -s` | unchanged: 30 conversations, intent accuracy 1.00, 0 misses, 0 leaks |
+| RAG evaluations | `scripts\ai-eval.ps1 -Answers` | unchanged: MRR 0.988, fact coverage@3 0.974, 0 leaks; fact accuracy 0.946, citation accuracy 0.97, refusals 10/10 |
+| Migration on the real local database | restart on the new code | `support_conversations` gained `topic`, `topics`, `refs`, `outcome`; 67 conversations, 11 escalations, 182 runs and 1,176 assistant threads kept |
+| Live, native stack | `pytest tests` | 175 passed, 8 skipped (restart phases); new `tests/e2e/test_chat_memory.py` (follow-up, explicit question wins, current status after the claim moved on, request history, isolation between two customers, Clear chat history keeps the open request) |
+| Restart check, native | restart → prepare → restart → verify | 4 + 4 passed (adds: the topic and the earlier conversation survive the restart) |
+| Browser, desktop and 375 px | Ask CoverWise as a test customer | follow-up answered from the topic; chat restored after reload; New chat; "my claim from last time"; "What did I ask last time?"; "payment or KYC?" clarification answered by a button; Clear chat history confirmation, DELETE 200, notice; no console errors |
+
+- **Not verified here:** PostgreSQL. The memory columns, the migration's PostgreSQL branch (`information_schema` + `ALTER TABLE`), `PostgresSaver.delete_thread` and the restart phase across container restarts run in CI's Compose job, which needs a push (approval pending). Real-model behaviour with memory (Azure) is not verified.
